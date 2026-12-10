@@ -72,6 +72,11 @@ const title = computed(() => props.config?.attrs?.title || '订阅日历')
 
 const timelineGroups = computed<TimeLineGroup[]>(() => groupByDate(Array.from(itemMap.values())))
 
+const todayCount = computed(() => {
+  const todayKey = toDateKey()
+  return timelineGroups.value.find(group => group.date === todayKey)?.items.length ?? 0
+})
+
 // 请求接口并合并结果
 async function fetchTimelineGroups(beforeDays: number, afterDays: number) {
   try {
@@ -207,10 +212,10 @@ const displayedGroups = computed(() => {
 
 function getStatusColor(group: TimeLineGroup): string {
   const diff = daysFromToday(group.date)
-  if (diff < 0) return 'rgba(var(--v-theme-on-surface), 0.28)'
-  if (diff === 0) return 'success'
-  if (diff <= 3) return 'warning'
-  return 'primary'
+  if (diff < 0) return 'rgba(var(--v-theme-on-surface), 0.26)'
+  if (diff === 0) return 'primary'
+  if (diff <= 3) return 'info'
+  return 'secondary'
 }
 
 function getTimelineItemSize(group: TimeLineGroup): string {
@@ -313,26 +318,32 @@ onDeactivated(() => {
 <template>
   <v-card class="sc-dashboard dashboard-grid-fill">
     <v-card-item class="sc-dashboard__header">
-      <v-card-title>{{ title }}</v-card-title>
+      <v-card-title class="sc-dashboard__title-row">
+        <span>{{ title }}</span>
+        <span v-if="!loadingState.initial && todayCount > 0" class="sc-dashboard__today-pill">
+          今日 {{ todayCount }}
+        </span>
+      </v-card-title>
       <template #append>
         <v-btn
           class="dashboard-grid-no-drag"
-          icon="mdi-calendar-month-outline"
+          prepend-icon="mdi-calendar"
           size="small"
           variant="text"
-          title="打开月历"
           @click="openMonthView"
-        />
+        >
+          月历
+        </v-btn>
       </template>
     </v-card-item>
 
     <v-card-text class="sc-dashboard__body">
       <div v-if="loadingState.initial" class="sc-dashboard__state" data-layout-size-source>
-        <v-progress-circular indeterminate color="primary" />
+        <v-progress-circular indeterminate color="primary" size="26" width="2" />
       </div>
 
-      <div v-else-if="!displayedGroups.length" class="sc-dashboard__state text-medium-emphasis" data-layout-size-source>
-        <v-icon :icon="loadingState.error ? 'mdi-alert-circle-outline' : 'mdi-calendar-blank-outline'" size="32" />
+      <div v-else-if="!displayedGroups.length" class="sc-dashboard__state" data-layout-size-source>
+        <v-icon :icon="loadingState.error ? 'mdi-alert-circle-outline' : 'mdi-calendar-blank-outline'" size="28" />
         <span>{{ loadingState.error ? '日历数据加载失败' : '近期没有播出的订阅' }}</span>
       </div>
 
@@ -348,7 +359,7 @@ onDeactivated(() => {
       >
         <!-- 声明真实尺寸源，NEO 仪表盘据此自动调整卡片高度 -->
         <div class="sc-dashboard__track" data-layout-size-source>
-          <v-timeline direction="horizontal" align="center" line-color="primary" class="sc-timeline">
+          <v-timeline direction="horizontal" align="center" line-color="rgba(var(--v-theme-on-surface), 0.14)" class="sc-timeline">
             <v-timeline-item
               v-for="(group, index) in displayedGroups"
               :key="group.date"
@@ -391,7 +402,27 @@ onDeactivated(() => {
 }
 
 .sc-dashboard__header {
-  padding-block-end: 0;
+  padding-block-end: 4px;
+}
+
+.sc-dashboard__title-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.sc-dashboard__today-pill {
+  display: inline-flex;
+  align-items: center;
+  block-size: 20px;
+  padding-inline: 7px;
+  border-radius: 6px;
+  background-color: rgba(var(--v-theme-primary), 0.14);
+  color: rgb(var(--v-theme-primary));
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+  line-height: 1;
 }
 
 .sc-dashboard__body {
@@ -408,8 +439,10 @@ onDeactivated(() => {
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 0.5rem;
-  min-block-size: 240px;
+  gap: 8px;
+  min-block-size: 230px;
+  color: rgba(var(--v-theme-on-surface), 0.56);
+  font-size: 13px;
 }
 
 .sc-dashboard__scroller {
@@ -440,13 +473,20 @@ onDeactivated(() => {
 }
 
 .sc-timeline-date {
-  color: rgba(var(--v-theme-on-surface), 0.7);
-  font-size: 0.8125rem;
+  display: inline-flex;
+  align-items: center;
+  color: rgba(var(--v-theme-on-surface), 0.62);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  font-weight: 500;
   white-space: nowrap;
 }
 
 .sc-timeline-date--today {
-  color: rgb(var(--v-theme-success));
-  font-weight: 700;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background-color: rgba(var(--v-theme-primary), 0.14);
+  color: rgb(var(--v-theme-primary));
+  font-weight: 600;
 }
 </style>

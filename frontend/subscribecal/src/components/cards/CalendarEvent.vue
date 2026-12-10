@@ -52,7 +52,14 @@ function imageOf(event: TimeLineItem, index: number) {
 </script>
 
 <template>
-  <div class="sc-stack" role="button" tabindex="0" @click="emit('select', events)" @keydown.enter="emit('select', events)">
+  <div
+    class="sc-stack"
+    role="button"
+    tabindex="0"
+    @click="emit('select', events)"
+    @keydown.enter="emit('select', events)"
+    @keydown.space.prevent="emit('select', events)"
+  >
     <div class="sc-stack__cards">
       <div
         v-for="(event, index) in uniqueEvents"
@@ -64,7 +71,7 @@ function imageOf(event: TimeLineItem, index: number) {
       </div>
 
       <div class="sc-stack__title" :class="`sc-stack__title--${position}`">
-        {{ caption }}
+        <span class="sc-stack__caption">{{ caption }}</span>
         <span v-if="moreCount" class="sc-stack__more">+{{ moreCount }}</span>
       </div>
     </div>
@@ -77,7 +84,12 @@ function imageOf(event: TimeLineItem, index: number) {
   flex-direction: column;
   align-items: center;
   cursor: pointer;
+  border-radius: 10px;
   outline: none;
+}
+
+.sc-stack:focus-visible {
+  box-shadow: 0 0 0 2px rgba(var(--v-theme-primary), 0.55);
 }
 
 .sc-stack__cards {
@@ -86,37 +98,42 @@ function imageOf(event: TimeLineItem, index: number) {
   align-items: center;
   justify-content: center;
   aspect-ratio: 1 / 1;
-  inline-size: 150px;
+  inline-size: 148px;
 }
 
 .sc-stack__image {
   position: absolute;
   overflow: hidden;
   padding: 2px;
-  border-radius: 6px;
+  border: 1px solid var(--mp-border-card, rgba(var(--v-theme-on-surface), 0.1));
+  border-radius: 8px;
   background: rgb(var(--v-theme-surface));
-  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.18);
-  transition: transform 0.3s ease, box-shadow 0.3s ease;
+  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.16);
+  transition:
+    transform 160ms var(--mp-motion-ease-standard, cubic-bezier(0.2, 0.8, 0.2, 1)),
+    box-shadow 160ms var(--mp-motion-ease-standard, cubic-bezier(0.2, 0.8, 0.2, 1)),
+    border-color 160ms ease;
 }
 
 .sc-stack__image img {
   display: block;
   block-size: 100%;
-  border-radius: 4px;
   inline-size: 100%;
+  border-radius: 5px;
+  background: var(--mp-surface-recessed, rgba(var(--v-theme-on-surface), 0.06));
   object-fit: cover;
 }
 
 .sc-stack__image:nth-child(1) {
   z-index: 4;
   block-size: 68%;
-  inline-size: 45%;
+  inline-size: 46%;
 }
 
 .sc-stack__image:nth-child(2) {
   z-index: 2;
   block-size: 35%;
-  inline-size: 55%;
+  inline-size: 54%;
 }
 
 .sc-stack__image:nth-child(3) {
@@ -128,7 +145,7 @@ function imageOf(event: TimeLineItem, index: number) {
 .sc-stack__image:nth-child(4) {
   z-index: 1;
   block-size: 40%;
-  inline-size: 60%;
+  inline-size: 58%;
 }
 
 .sc-stack__image--top:nth-child(1) {
@@ -174,8 +191,9 @@ function imageOf(event: TimeLineItem, index: number) {
 .sc-stack:hover .sc-stack__image:hover,
 .sc-stack:focus-visible .sc-stack__image:first-child {
   z-index: 10;
-  box-shadow: 0 12px 24px rgba(0, 0, 0, 0.25);
-  transform: translateY(-10px);
+  border-color: rgba(var(--v-theme-primary), 0.35);
+  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.24);
+  transform: translateY(-6px);
 }
 
 .sc-stack__title {
@@ -185,32 +203,39 @@ function imageOf(event: TimeLineItem, index: number) {
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 3;
   line-clamp: 3;
-  color: rgb(var(--v-theme-primary));
-  font-size: 0.75rem;
+  color: rgba(var(--v-theme-on-surface), 0.86);
+  font-size: 11.5px;
   font-weight: 600;
-  inline-size: 45%;
-  line-height: 1.3;
+  inline-size: 46%;
+  line-height: 1.32;
   text-align: center;
   white-space: normal;
 }
 
 .sc-stack__title--top {
-  border-block-start: 1px solid rgba(var(--v-theme-primary), 0.6);
+  border-block-start: 1px solid var(--mp-hairline, rgba(var(--v-theme-on-surface), 0.1));
   inset-block-end: 0;
-  inset-inline-start: 3%;
-  padding-block-start: 2%;
+  inset-inline-start: 2%;
+  padding-block-start: 4px;
 }
 
 .sc-stack__title--bottom {
-  border-block-end: 1px solid rgba(var(--v-theme-primary), 0.6);
+  border-block-end: 1px solid var(--mp-hairline, rgba(var(--v-theme-on-surface), 0.1));
   inset-block-start: 0;
-  inset-inline-end: 3%;
-  padding-block-end: 2%;
+  inset-inline-end: 2%;
+  padding-block-end: 4px;
 }
 
 .sc-stack__more {
-  margin-inline-start: 0.125rem;
-  color: rgba(var(--v-theme-on-surface), 0.6);
-  font-weight: 500;
+  display: inline-block;
+  margin-inline-start: 3px;
+  padding: 0 4px;
+  border-radius: 4px;
+  background-color: rgba(var(--v-theme-primary), 0.13);
+  color: rgb(var(--v-theme-primary));
+  font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+  line-height: 1.4;
 }
 </style>

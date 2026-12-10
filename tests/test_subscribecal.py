@@ -54,6 +54,7 @@ def test_plugin_metadata(plugin):
     assert plugin.get_render_mode() == ("vue", "dist/assets")
     assert ObjectUtils.check_method(SubscribeCal.get_page)
     assert plugin.get_sidebar_nav()[0]["section"] == "subscribe"
+    assert plugin.get_sidebar_nav()[0]["icon"] == "mdi-calendar"
     plugin.init_plugin({"enabled": True, "sidebar_nav": False})
     assert plugin.get_sidebar_nav() == []
     cols, attrs, elements = plugin.get_dashboard("")

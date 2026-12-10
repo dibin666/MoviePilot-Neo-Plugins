@@ -118,10 +118,19 @@ export function ensureImageSettings(api: any): Promise<void> {
   return imageSettingsPromise
 }
 
+function isSameOriginUrl(url: string): boolean {
+  if (typeof window === 'undefined' || !window.location?.origin || window.location.origin === 'null') return false
+  try {
+    return new URL(url).origin === window.location.origin
+  } catch {
+    return false
+  }
+}
+
 /** 图片地址：与主应用 getDisplayImageUrl 规则一致。 */
 export function getImageUrl(api: any, url?: string | null): string {
   if (!url) return ''
-  if (!/^https?:\/\//i.test(url)) return url
+  if (!/^https?:\/\//i.test(url) || isSameOriginUrl(url)) return url
   const encoded = encodeURIComponent(url)
   const base = getApiBase(api)
   const useCache = imageCacheEnabled.value
@@ -186,31 +195,43 @@ export function formatEpisode(item: Partial<TimeLineItem>): string {
   return `${season}E${String(item.episode).padStart(2, '0')}`
 }
 
+export type DaypartKey = 'morning' | 'afternoon' | 'evening' | 'late' | 'allday'
+
+/** 播出时段标识（用于自适应亮/暗色语义样式）。 */
+export function getDaypartKey(item: TimeLineItem): DaypartKey {
+  if (item.all_day) return 'allday'
+  const hour = item.dtstart.getHours()
+  if (hour >= 6 && hour < 12) return 'morning'
+  if (hour >= 12 && hour < 18) return 'afternoon'
+  if (hour >= 18 && hour < 23) return 'evening'
+  return 'late'
+}
+
 /** 播出时段颜色。 */
 export function getDaypartColor(item: TimeLineItem): string {
-  if (item.all_day) return 'secondary'
-  const hour = item.dtstart.getHours()
-  if (hour >= 6 && hour < 12) return 'warning'
-  if (hour >= 12 && hour < 18) return 'info'
-  if (hour >= 18 && hour < 23) return 'primary'
-  return '#3949AB'
+  const key = getDaypartKey(item)
+  if (key === 'allday') return 'secondary'
+  if (key === 'morning') return 'warning'
+  if (key === 'afternoon') return 'info'
+  if (key === 'evening') return 'primary'
+  return '#6366F1'
 }
 
 /** 播出时段文本。 */
 export function getDaypartLabel(item: TimeLineItem): string {
-  if (item.all_day) return '时间待定'
-  const hour = item.dtstart.getHours()
-  if (hour >= 6 && hour < 12) return '上午'
-  if (hour >= 12 && hour < 18) return '下午'
-  if (hour >= 18 && hour < 23) return '晚间'
+  const key = getDaypartKey(item)
+  if (key === 'allday') return '时间待定'
+  if (key === 'morning') return '上午'
+  if (key === 'afternoon') return '下午'
+  if (key === 'evening') return '晚间'
   return '深夜'
 }
 
-/** 媒体类型图标。 */
+/** 媒体类型图标（全部使用 NEO 离线图标集已打包的图标）。 */
 export function getTypeIcon(type?: string): string {
   if (type === '电视剧') return 'mdi-television-play'
-  if (type === '电影') return 'mdi-filmstrip'
-  return 'mdi-help-box'
+  if (type === '电影') return 'mdi-movie-open-outline'
+  return 'mdi-help-circle-outline'
 }
 
 const STATE_META: Record<string, { text: string; color: string }> = {
@@ -226,6 +247,12 @@ export function getStateMeta(state?: string) {
 }
 
 const WEEKDAYS = ['周日', '周一', '周二', '周三', '周四', '周五', '周六']
+
+/** 日期星期文本：M月D日 · 周X（配合独立「今天」徽标使用，避免重复文案）。 */
+export function formatDateWeekday(dateKey: string): string {
+  const date = parseDateKey(dateKey)
+  return `${date.getMonth() + 1}月${date.getDate()}日 · ${WEEKDAYS[date.getDay()]}`
+}
 
 /** 日期友好文本：今天 / 明天 / 周X。 */
 export function formatDateLabel(dateKey: string): string {

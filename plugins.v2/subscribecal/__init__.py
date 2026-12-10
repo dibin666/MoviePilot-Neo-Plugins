@@ -315,7 +315,7 @@ class SubscribeCal(_PluginBase):
     # 插件图标
     plugin_icon = "https://raw.githubusercontent.com/dibin666/MoviePilot-Neo-Plugins/main/icons/calendar_a.png"
     # 插件版本
-    plugin_version = "2.0.1"
+    plugin_version = "2.1.0"
     # 插件作者
     plugin_author = "dibin666"
     # 作者主页
@@ -443,7 +443,7 @@ class SubscribeCal(_PluginBase):
             {
                 "nav_key": "main",
                 "title": "订阅日历",
-                "icon": "mdi-calendar-month-outline",
+                "icon": "mdi-calendar",
                 "section": "subscribe",
                 "permission": "subscribe",
                 "order": 90,

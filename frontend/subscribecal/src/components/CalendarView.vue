@@ -7,10 +7,10 @@ import {
   addDays,
   compareItems,
   ensureImageSettings,
-  formatDateLabel,
+  formatDateWeekday,
   formatEpisode,
   formatTimeRange,
-  getDaypartColor,
+  getDaypartKey,
   getErrorMessage,
   getImageUrl,
   normalizeItems,
@@ -26,12 +26,12 @@ const props = defineProps({
     type: Object,
     required: true,
   },
-  // 是否嵌入在插件详情弹窗中
+  // 是否嵌入在插件详情弹窗中（宿主 PluginDataDialog 已自带标题栏与关闭/配置按钮）
   embedded: {
     type: Boolean,
     default: false,
   },
-  // 是否显示“插件配置”按钮
+  // 兼容旧宿主或独立预览时可选显示切换配置按钮
   showSwitch: {
     type: Boolean,
     default: false,
@@ -46,14 +46,14 @@ const WEEK_LABELS = ['一', '二', '三', '四', '五', '六', '日']
 const TYPE_FILTERS = [
   { value: 'all', title: '全部', icon: 'mdi-view-grid-outline' },
   { value: '电视剧', title: '剧集', icon: 'mdi-television-play' },
-  { value: '电影', title: '电影', icon: 'mdi-filmstrip' },
+  { value: '电影', title: '电影', icon: 'mdi-movie-open-outline' },
 ]
 const LEGENDS = [
-  { color: 'warning', text: '上午' },
-  { color: 'info', text: '下午' },
-  { color: 'primary', text: '晚间' },
-  { color: '#3949AB', text: '深夜' },
-  { color: 'secondary', text: '时间待定' },
+  { key: 'morning', text: '上午' },
+  { key: 'afternoon', text: '下午' },
+  { key: 'evening', text: '晚间' },
+  { key: 'late', text: '深夜' },
+  { key: 'allday', text: '时间待定' },
 ]
 
 // 当前月份（1 号）
@@ -82,6 +82,9 @@ let refreshTimers: ReturnType<typeof setTimeout>[] = []
 
 const monthLabel = computed(() => `${cursor.value.getFullYear()}年${cursor.value.getMonth() + 1}月`)
 
+const isCurrentMonth = computed(
+  () => cursor.value.getFullYear() === today.value.getFullYear() && cursor.value.getMonth() === today.value.getMonth(),
+)
 
 // 月历网格：周一为每周第一天
 const gridRange = computed(() => {
@@ -112,7 +115,18 @@ const itemsByDate = computed(() => {
 })
 
 const weeks = computed(() => {
-  const result: { key: string; days: { key: string; day: number; inMonth: boolean; isToday: boolean; isPast: boolean; weekend: boolean; items: TimeLineItem[] }[] }[] = []
+  const result: {
+    key: string
+    days: {
+      key: string
+      day: number
+      inMonth: boolean
+      isToday: boolean
+      isPast: boolean
+      weekend: boolean
+      items: TimeLineItem[]
+    }[]
+  }[] = []
   const todayKey = toDateKey(today.value)
   const month = cursor.value.getMonth()
   for (let w = 0; w < gridRange.value.weeks; w++) {
@@ -153,7 +167,6 @@ const stats = computed(() => {
     total: monthItems.length,
     shows: new Set(monthItems.map(item => item.id)).size,
     today: (itemsByDate.value.get(todayKey) ?? []).length,
-    upcoming: monthItems.filter(item => item.date >= todayKey).length,
   }
 })
 
@@ -267,56 +280,99 @@ onBeforeUnmount(() => {
 
 <template>
   <div class="sc-calendar" :class="{ 'sc-calendar--embedded': embedded, 'sc-calendar--compact': compact }">
-    <!-- 顶部工具栏 -->
-    <div class="sc-toolbar">
-      <div class="sc-toolbar__heading">
-        <v-avatar color="primary" variant="tonal" rounded="lg" size="40">
-          <v-icon icon="mdi-calendar-month-outline" />
-        </v-avatar>
-        <div class="sc-toolbar__title">
-          <div class="text-h6 font-weight-bold">订阅日历</div>
-          <div class="text-caption text-medium-emphasis">
+    <!-- 全页页头（对齐 NEO Quiet Workbench 页头节奏；嵌入详情弹窗时由宿主标题栏承载） -->
+    <div v-if="!embedded" class="sc-header">
+      <div class="sc-header__lead">
+        <span class="sc-header__icon">
+          <v-icon icon="mdi-calendar" size="18" />
+        </span>
+        <div class="sc-header__copy">
+          <div class="sc-header__title">订阅日历</div>
+          <div class="sc-header__stats">
             本月 {{ stats.shows }} 部 · {{ stats.total }} 次播出 · 今日 {{ stats.today }}
           </div>
         </div>
-        <v-spacer />
-        <template v-if="embedded">
-          <v-btn v-if="showSwitch" icon="mdi-cog" variant="text" size="small" title="插件配置" @click="emit('switch')" />
-          <v-btn icon="mdi-close" variant="text" size="small" title="关闭" @click="emit('close')" />
-        </template>
       </div>
 
-      <div class="sc-toolbar__controls">
-        <div class="sc-toolbar__nav">
-          <v-btn icon="mdi-chevron-left" variant="text" size="small" title="上个月" @click="shiftMonth(-1)" />
-          <div class="sc-toolbar__month">{{ monthLabel }}</div>
-          <v-btn icon="mdi-chevron-right" variant="text" size="small" title="下个月" @click="shiftMonth(1)" />
-          <v-btn
-            variant="tonal"
-            size="small"
-            color="primary"
-            class="ms-1"
-            @click="goToday"
-          >
-            今天
-          </v-btn>
+      <div class="sc-header__actions">
+        <v-btn
+          icon="mdi-refresh"
+          variant="text"
+          size="small"
+          title="重新获取播出信息"
+          :loading="refreshing"
+          @click="refreshData"
+        />
+        <v-menu location="bottom end">
+          <template #activator="{ props: menuProps }">
+            <v-btn icon="mdi-dots-vertical" variant="text" size="small" title="更多操作" v-bind="menuProps" />
+          </template>
+          <v-list density="compact" min-width="180">
+            <v-list-item prepend-icon="mdi-download" title="下载 ICS 文件" @click="handleDownload" />
+            <v-list-item prepend-icon="mdi-link-variant" title="复制 iCal 订阅链接" @click="handleCopyUrl" />
+          </v-list>
+        </v-menu>
+      </div>
+    </div>
+
+    <!-- 控制栏：月份导航 + NEO 分段筛选与无框开关胶囊 -->
+    <div class="sc-controls">
+      <div class="sc-controls__nav">
+        <div class="sc-month-stepper">
+          <button type="button" class="sc-icon-btn" title="上个月" aria-label="上个月" @click="shiftMonth(-1)">
+            <v-icon icon="mdi-chevron-left" size="18" />
+          </button>
+          <span class="sc-month-label">{{ monthLabel }}</span>
+          <button type="button" class="sc-icon-btn" title="下个月" aria-label="下个月" @click="shiftMonth(1)">
+            <v-icon icon="mdi-chevron-right" size="18" />
+          </button>
         </div>
 
-        <div class="sc-toolbar__actions">
-          <v-btn-toggle v-model="typeFilter" mandatory density="compact" variant="outlined" divided color="primary">
-            <v-btn v-for="filter in TYPE_FILTERS" :key="filter.value" :value="filter.value" size="small">
-              <v-icon :icon="filter.icon" size="16" class="me-1" />
-              {{ filter.title }}
-            </v-btn>
-          </v-btn-toggle>
-          <v-btn
-            :icon="hideObtained ? 'mdi-eye-off-outline' : 'mdi-eye-outline'"
-            variant="text"
-            size="small"
-            :color="hideObtained ? 'primary' : undefined"
-            :title="hideObtained ? '显示已获取的剧集' : '隐藏已获取的剧集'"
-            @click="hideObtained = !hideObtained"
-          />
+        <button
+          type="button"
+          class="sc-today-btn"
+          :class="{ 'is-emphasized': !isCurrentMonth }"
+          @click="goToday"
+        >
+          今天
+        </button>
+
+        <span v-if="embedded" class="sc-embedded-stats">
+          本月 {{ stats.shows }} 部 · {{ stats.total }} 次 · 今日 {{ stats.today }}
+        </span>
+      </div>
+
+      <div class="sc-controls__filters">
+        <div class="sc-segmented" role="tablist" aria-label="媒体类型筛选">
+          <button
+            v-for="filter in TYPE_FILTERS"
+            :key="filter.value"
+            type="button"
+            role="tab"
+            :aria-selected="typeFilter === filter.value"
+            class="sc-segmented__btn"
+            :class="{ 'is-active': typeFilter === filter.value }"
+            @click="typeFilter = filter.value"
+          >
+            <v-icon :icon="filter.icon" size="14" class="sc-segmented__icon" />
+            <span>{{ filter.title }}</span>
+          </button>
+        </div>
+
+        <button
+          type="button"
+          role="switch"
+          :aria-checked="hideObtained"
+          class="sc-toggle-pill"
+          :class="{ 'is-active': hideObtained }"
+          :title="hideObtained ? '显示已获取的剧集' : '隐藏已获取的剧集'"
+          @click="hideObtained = !hideObtained"
+        >
+          <v-icon :icon="hideObtained ? 'mdi-eye-off-outline' : 'mdi-eye-outline'" size="14" />
+          <span>隐藏已获取</span>
+        </button>
+
+        <template v-if="embedded">
           <v-btn
             icon="mdi-refresh"
             variant="text"
@@ -327,32 +383,40 @@ onBeforeUnmount(() => {
           />
           <v-menu location="bottom end">
             <template #activator="{ props: menuProps }">
-              <v-btn icon="mdi-dots-vertical" variant="text" size="small" v-bind="menuProps" />
+              <v-btn icon="mdi-dots-vertical" variant="text" size="small" title="更多操作" v-bind="menuProps" />
             </template>
             <v-list density="compact" min-width="180">
               <v-list-item prepend-icon="mdi-download" title="下载 ICS 文件" @click="handleDownload" />
               <v-list-item prepend-icon="mdi-link-variant" title="复制 iCal 订阅链接" @click="handleCopyUrl" />
             </v-list>
           </v-menu>
-        </div>
+        </template>
       </div>
     </div>
 
-    <v-alert v-if="loadError" type="error" variant="tonal" density="compact" class="mb-3">
-      {{ loadError }}
-      <template #append>
-        <v-btn size="small" variant="text" @click="loadEvents">重试</v-btn>
-      </template>
-    </v-alert>
+    <!-- 无框内联错误提示 -->
+    <div v-if="loadError" class="sc-inline-error" role="alert">
+      <v-icon icon="mdi-alert-circle-outline" size="17" />
+      <span class="sc-inline-error__text">{{ loadError }}</span>
+      <v-btn size="x-small" variant="tonal" color="error" @click="loadEvents">重试</v-btn>
+    </div>
 
-    <!-- 月历视图 -->
-    <v-card v-if="!compact" class="sc-board" :loading="loading">
+    <!-- 桌面端月历视图（L1 唯一主容器） -->
+    <div v-if="!compact" class="sc-board" :class="{ 'sc-board--embedded': embedded }">
+      <v-progress-linear v-if="loading" indeterminate color="primary" height="2" class="sc-board__progress" />
+
       <div class="sc-board__weekdays">
-        <div v-for="(label, index) in WEEK_LABELS" :key="label" class="sc-board__weekday" :class="{ 'sc-board__weekday--weekend': index >= 5 }">
+        <div
+          v-for="(label, index) in WEEK_LABELS"
+          :key="label"
+          class="sc-board__weekday"
+          :class="{ 'sc-board__weekday--weekend': index >= 5 }"
+        >
           周{{ label }}
         </div>
       </div>
-      <div class="sc-board__grid" :style="{ gridTemplateRows: `repeat(${gridRange.weeks}, minmax(7.5rem, 1fr))` }">
+
+      <div class="sc-board__grid" :style="{ gridTemplateRows: `repeat(${gridRange.weeks}, minmax(7.25rem, 1fr))` }">
         <template v-for="week in weeks" :key="week.key">
           <div
             v-for="day in week.days"
@@ -365,12 +429,16 @@ onBeforeUnmount(() => {
               'sc-cell--weekend': day.weekend,
               'sc-cell--has-items': day.items.length > 0,
             }"
+            :role="day.items.length ? 'button' : undefined"
+            :tabindex="day.items.length ? 0 : undefined"
             @click="day.items.length && openDay(day.key, day.items)"
+            @keydown.enter="day.items.length && openDay(day.key, day.items)"
           >
             <div class="sc-cell__head">
               <span class="sc-cell__day">{{ day.day }}</span>
               <span v-if="day.items.length > 3" class="sc-cell__count">{{ day.items.length }} 部</span>
             </div>
+
             <div class="sc-cell__events">
               <div
                 v-for="item in day.items.slice(0, 3)"
@@ -379,7 +447,13 @@ onBeforeUnmount(() => {
                 :class="{ 'sc-cell-event--obtained': item.downloaded }"
                 :title="cellTitle(item)"
               >
-                <v-img :src="getImageUrl(api, item.poster)" class="sc-cell-event__poster" cover aspect-ratio="0.667">
+                <v-img
+                  :src="getImageUrl(api, item.poster)"
+                  class="sc-cell-event__poster"
+                  width="20"
+                  height="30"
+                  cover
+                >
                   <template #error>
                     <div class="sc-cell-event__fallback" />
                   </template>
@@ -387,51 +461,56 @@ onBeforeUnmount(() => {
                 <div class="sc-cell-event__text">
                   <div class="sc-cell-event__name">{{ item.name || item.summary }}</div>
                   <div class="sc-cell-event__meta">
-                    <span class="sc-cell-event__dot" :class="`sc-dot--${getDaypartColor(item).replace('#', '')}`" />
-                    <span>{{ formatEpisode(item) || '上映' }}</span>
-                    <span v-if="!item.all_day" class="text-medium-emphasis">{{ formatTimeRange(item).split(' - ')[0] }}</span>
+                    <span class="sc-dot" :class="`sc-dot--${getDaypartKey(item)}`" />
+                    <span class="sc-cell-event__ep">{{ formatEpisode(item) || '上映' }}</span>
+                    <span v-if="!item.all_day" class="sc-cell-event__time">{{ formatTimeRange(item).split(' - ')[0] }}</span>
                     <v-icon v-if="item.downloaded" icon="mdi-check-circle" size="12" color="success" />
                   </div>
                 </div>
               </div>
-              <div v-if="day.items.length > 3" class="sc-cell__more">还有 {{ day.items.length - 3 }} 个…</div>
+              <div v-if="day.items.length > 3" class="sc-cell__more">还有 {{ day.items.length - 3 }} 个</div>
             </div>
           </div>
         </template>
       </div>
-    </v-card>
+    </div>
 
-    <!-- 窄屏列表视图 -->
-    <div v-else class="sc-agenda">
-      <v-progress-linear v-if="loading" indeterminate color="primary" class="mb-2" />
-      <div v-if="!loading && !agendaDays.length" class="sc-agenda__empty text-medium-emphasis">
-        <v-icon icon="mdi-calendar-blank-outline" size="40" />
+    <!-- 窄屏 / 移动端列表视图（单层容器 + 发丝线日期分组） -->
+    <div v-else class="sc-agenda" :class="{ 'sc-agenda--embedded': embedded }">
+      <v-progress-linear v-if="loading" indeterminate color="primary" height="2" class="sc-board__progress" />
+
+      <div v-if="!loading && !agendaDays.length" class="sc-agenda__empty">
+        <v-icon icon="mdi-calendar-blank-outline" size="32" />
         <span>本月没有播出的订阅</span>
       </div>
-      <v-card v-for="day in agendaDays" :key="day.key" class="sc-agenda__day">
-        <v-card-item class="py-2">
-          <v-card-title class="text-subtitle-1" :class="{ 'text-primary': day.key === toDateKey(today) }">
-            {{ formatDateLabel(day.key) }}
-          </v-card-title>
-          <template #append>
-            <span class="text-caption text-medium-emphasis">{{ day.items.length }} 个播出</span>
-          </template>
-        </v-card-item>
-        <v-card-text class="pt-0 pb-2 px-2">
-          <EventRow v-for="item in day.items" :key="item.uid" :item="item" :api="api" @open-media="handleOpenMedia" />
-        </v-card-text>
-      </v-card>
+
+      <template v-else>
+        <div v-for="day in agendaDays" :key="day.key" class="sc-agenda__group">
+          <div class="sc-agenda__day-head">
+            <div class="sc-agenda__day-title" :class="{ 'is-today': day.key === toDateKey(today) }">
+              <span>{{ formatDateWeekday(day.key) }}</span>
+              <span v-if="day.key === toDateKey(today)" class="sc-agenda__today-tag">今天</span>
+            </div>
+            <span class="sc-agenda__day-count">{{ day.items.length }} 个播出</span>
+          </div>
+          <div class="sc-agenda__items">
+            <div v-for="item in day.items" :key="item.uid" class="sc-agenda__row">
+              <EventRow :item="item" :api="api" @open-media="handleOpenMedia" />
+            </div>
+          </div>
+        </div>
+      </template>
     </div>
 
     <!-- 图例 -->
-    <div class="sc-legend text-caption text-medium-emphasis">
-      <span v-for="legend in LEGENDS" :key="legend.text" class="sc-legend__item">
-        <span class="sc-cell-event__dot" :class="`sc-dot--${legend.color.replace('#', '')}`" />
-        {{ legend.text }}
+    <div class="sc-legend">
+      <span v-for="legend in LEGENDS" :key="legend.key" class="sc-legend__item">
+        <span class="sc-dot" :class="`sc-dot--${legend.key}`" />
+        <span>{{ legend.text }}</span>
       </span>
       <span class="sc-legend__item">
         <v-icon icon="mdi-check-circle" size="12" color="success" />
-        已获取
+        <span>已获取</span>
       </span>
     </div>
 
@@ -449,79 +528,299 @@ onBeforeUnmount(() => {
 .sc-calendar {
   display: flex;
   flex-direction: column;
-  gap: 0.75rem;
-  padding: 1rem;
-}
-
-.sc-calendar:not(.sc-calendar--embedded) {
-  /* 预留 NEO 底部悬浮导航的空间 */
-  padding-block-end: 5.5rem;
+  gap: 12px;
+  padding: 2px 0 18px;
 }
 
 .sc-calendar--embedded {
-  padding: 1rem 1rem 0.75rem;
+  padding: 0;
 }
 
-.sc-toolbar {
-  display: flex;
-  flex-direction: column;
-  gap: 0.75rem;
+@media (max-width: 768px) {
+  .sc-calendar:not(.sc-calendar--embedded) {
+    /* 移动端预留 NEO 底部悬浮导航空间 */
+    padding-block-end: calc(5.5rem + env(safe-area-inset-bottom, 0px));
+  }
 }
 
-.sc-toolbar__heading {
+/* 全页页头：Quiet Workbench 无框发丝线分隔 */
+.sc-header {
   display: flex;
   align-items: center;
-  gap: 0.75rem;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding-block-end: 12px;
+  border-block-end: 1px solid var(--mp-border-subtle, rgba(var(--v-theme-on-surface), 0.08));
 }
 
-.sc-toolbar__title {
+.sc-header__lead {
+  display: flex;
+  align-items: center;
+  gap: 10px;
   min-inline-size: 0;
 }
 
-.sc-toolbar__controls {
+.sc-header__icon {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  block-size: 34px;
+  inline-size: 34px;
+  border-radius: 9px;
+  background-color: rgba(var(--v-theme-primary), 0.12);
+  color: rgb(var(--v-theme-primary));
+}
+
+.sc-header__copy {
+  min-inline-size: 0;
+}
+
+.sc-header__title {
+  color: rgb(var(--v-theme-on-surface));
+  font-size: 18px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  line-height: 1.3;
+}
+
+.sc-header__stats {
+  margin-block-start: 2px;
+  color: rgba(var(--v-theme-on-surface), 0.58);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.35;
+}
+
+.sc-header__actions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+/* 控制栏 */
+.sc-controls {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 0.5rem;
+  gap: 8px 12px;
 }
 
-.sc-toolbar__nav,
-.sc-toolbar__actions {
+.sc-controls__nav,
+.sc-controls__filters {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 0.25rem;
+  gap: 8px;
 }
 
-.sc-toolbar__month {
-  min-inline-size: 6.5rem;
-  font-size: 1.125rem;
-  font-weight: 700;
+.sc-month-stepper {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 9px;
+  background-color: var(--mp-surface-recessed, rgba(var(--v-theme-on-surface), 0.036));
+}
+
+.sc-icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  block-size: 28px;
+  inline-size: 28px;
+  border: none;
+  border-radius: 7px;
+  background: transparent;
+  color: rgba(var(--v-theme-on-surface), 0.72);
+  cursor: pointer;
+  transition: background-color 140ms ease, color 140ms ease;
+}
+
+.sc-icon-btn:hover {
+  background-color: var(--mp-tile-hover-bg, rgba(var(--v-theme-on-surface), 0.07));
+  color: rgb(var(--v-theme-on-surface));
+}
+
+.sc-month-label {
+  min-inline-size: 6.25rem;
+  padding-inline: 4px;
+  color: rgb(var(--v-theme-on-surface));
+  font-size: 14.5px;
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
   text-align: center;
 }
 
-/* 月历 */
+.sc-today-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  block-size: 32px;
+  padding-inline: 11px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background-color: var(--mp-tile-bg, rgba(var(--v-theme-on-surface), 0.04));
+  color: rgba(var(--v-theme-on-surface), 0.74);
+  font-size: 12.5px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color 150ms ease, color 150ms ease, border-color 150ms ease;
+}
+
+.sc-today-btn:hover {
+  background-color: var(--mp-tile-hover-bg, rgba(var(--v-theme-on-surface), 0.075));
+  color: rgb(var(--v-theme-on-surface));
+}
+
+.sc-today-btn.is-emphasized {
+  border-color: var(--mp-tile-selected-border, rgba(var(--v-theme-primary), 0.36));
+  background-color: var(--mp-tile-selected-bg, rgba(var(--v-theme-primary), 0.12));
+  color: rgb(var(--v-theme-primary));
+  font-weight: 600;
+}
+
+.sc-embedded-stats {
+  color: rgba(var(--v-theme-on-surface), 0.56);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+/* NEO 风格分段切换器 */
+.sc-segmented {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 3px;
+  border: 1px solid var(--mp-border-subtle, rgba(var(--v-theme-on-surface), 0.08));
+  border-radius: 9px;
+  background-color: var(--mp-tab-groove-bg, rgba(var(--v-theme-on-surface), 0.045));
+}
+
+.sc-segmented__btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  block-size: 26px;
+  padding-inline: 10px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: rgba(var(--v-theme-on-surface), 0.66);
+  font-size: 12.5px;
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease;
+}
+
+.sc-segmented__btn:hover:not(.is-active) {
+  color: rgba(var(--v-theme-on-surface), 0.92);
+}
+
+.sc-segmented__btn.is-active {
+  border-color: var(--mp-tab-active-border, rgba(var(--v-theme-on-surface), 0.09));
+  background-color: var(--mp-tab-active-bg, rgb(var(--v-theme-surface)));
+  box-shadow: var(--mp-tab-active-shadow, 0 1px 2px rgba(0, 0, 0, 0.1));
+  color: rgb(var(--v-theme-on-surface));
+  font-weight: 600;
+}
+
+.sc-segmented__btn.is-active .sc-segmented__icon {
+  color: rgb(var(--v-theme-primary));
+}
+
+/* 无框开关胶囊（对齐 NEO .mp-toggle-pill） */
+.sc-toggle-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  block-size: 32px;
+  padding-inline: 10px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background-color: var(--mp-tile-bg, rgba(var(--v-theme-on-surface), 0.04));
+  color: rgba(var(--v-theme-on-surface), 0.72);
+  font-size: 12.5px;
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color 150ms ease, border-color 150ms ease, color 150ms ease;
+}
+
+.sc-toggle-pill:hover:not(.is-active) {
+  background-color: var(--mp-tile-hover-bg, rgba(var(--v-theme-on-surface), 0.075));
+  color: rgb(var(--v-theme-on-surface));
+}
+
+.sc-toggle-pill.is-active {
+  border-color: var(--mp-tile-selected-border, rgba(var(--v-theme-primary), 0.4));
+  background-color: var(--mp-tile-selected-bg, rgba(var(--v-theme-primary), 0.12));
+  color: rgb(var(--v-theme-primary));
+  font-weight: 600;
+}
+
+/* 无框错误条 */
+.sc-inline-error {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 12px;
+  border-radius: 9px;
+  background-color: rgba(var(--v-theme-error), 0.1);
+  color: rgb(var(--v-theme-error));
+  font-size: 12.5px;
+}
+
+.sc-inline-error__text {
+  flex: 1 1 auto;
+  color: rgba(var(--v-theme-on-surface), 0.9);
+}
+
+/* L1 月历主表面 */
 .sc-board {
+  position: relative;
   overflow: hidden;
+  border: var(--app-surface-border, 1px solid var(--mp-border-card, rgba(var(--v-theme-on-surface), 0.09)));
+  border-radius: var(--app-surface-radius, 12px);
+  background-color: rgb(var(--v-theme-surface));
+  box-shadow: var(--app-card-rest-shadow, none);
+}
+
+/* 嵌入弹窗时去除嵌套卡片阴影与粗边框 */
+.sc-board--embedded {
+  border: 1px solid var(--mp-hairline, rgba(var(--v-theme-on-surface), 0.08));
+  border-radius: 10px;
+  background-color: transparent;
+  box-shadow: none;
+}
+
+.sc-board__progress {
+  position: absolute;
+  inset-block-start: 0;
+  inset-inline: 0;
+  z-index: 3;
 }
 
 .sc-board__weekdays {
   display: grid;
   grid-template-columns: repeat(7, minmax(0, 1fr));
-  border-block-end: 1px solid rgba(var(--v-border-color), var(--v-border-opacity));
+  background-color: var(--mp-surface-recessed, rgba(var(--v-theme-on-surface), 0.03));
+  border-block-end: 1px solid var(--mp-hairline, rgba(var(--v-theme-on-surface), 0.07));
 }
 
 .sc-board__weekday {
-  padding-block: 0.5rem;
-  color: rgba(var(--v-theme-on-surface), 0.7);
-  font-size: 0.8125rem;
+  padding-block: 8px;
+  color: rgba(var(--v-theme-on-surface), 0.62);
+  font-size: 12px;
   font-weight: 600;
   text-align: center;
 }
 
 .sc-board__weekday--weekend {
-  color: rgb(var(--v-theme-primary));
+  color: rgba(var(--v-theme-primary), 0.88);
 }
 
 .sc-board__grid {
@@ -532,20 +831,25 @@ onBeforeUnmount(() => {
 .sc-cell {
   display: flex;
   flex-direction: column;
-  gap: 0.25rem;
+  gap: 4px;
   min-inline-size: 0;
-  padding: 0.375rem;
-  border-block-end: 1px solid rgba(var(--v-border-color), var(--v-border-opacity));
-  border-inline-end: 1px solid rgba(var(--v-border-color), var(--v-border-opacity));
-  transition: background-color 0.2s ease;
+  padding: 6px;
+  border-block-end: 1px solid var(--mp-hairline, rgba(var(--v-theme-on-surface), 0.07));
+  border-inline-end: 1px solid var(--mp-hairline, rgba(var(--v-theme-on-surface), 0.07));
+  outline: none;
+  transition: background-color 150ms var(--mp-motion-ease-standard, cubic-bezier(0.2, 0.8, 0.2, 1));
 }
 
 .sc-cell:nth-child(7n) {
   border-inline-end: 0;
 }
 
+.sc-cell:nth-last-child(-n + 7) {
+  border-block-end: 0;
+}
+
 .sc-cell--weekend {
-  background-color: rgba(var(--v-theme-on-surface), 0.015);
+  background-color: rgba(var(--v-theme-on-surface), 0.012);
 }
 
 .sc-cell--has-items {
@@ -553,34 +857,41 @@ onBeforeUnmount(() => {
 }
 
 .sc-cell--has-items:hover {
-  background-color: rgba(var(--v-theme-primary), 0.06);
+  background-color: rgba(var(--v-theme-primary), 0.045);
+}
+
+.sc-cell--has-items:focus-visible {
+  box-shadow: inset 0 0 0 2px rgba(var(--v-theme-primary), 0.55);
 }
 
 .sc-cell--outside {
-  opacity: 0.45;
+  opacity: 0.4;
 }
 
 .sc-cell--today {
-  background-color: rgba(var(--v-theme-primary), 0.08);
-  box-shadow: inset 0 0 0 1.5px rgba(var(--v-theme-primary), 0.55);
+  background-color: rgba(var(--v-theme-primary), 0.06);
+  box-shadow: inset 0 2px 0 0 rgba(var(--v-theme-primary), 0.7);
 }
 
 .sc-cell__head {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  min-block-size: 1.5rem;
+  min-block-size: 24px;
 }
 
 .sc-cell__day {
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  block-size: 24px;
+  min-inline-size: 24px;
+  padding-inline: 4px;
   border-radius: 999px;
-  block-size: 1.5rem;
-  font-size: 0.8125rem;
+  color: rgba(var(--v-theme-on-surface), 0.88);
+  font-size: 12.5px;
+  font-variant-numeric: tabular-nums;
   font-weight: 600;
-  min-inline-size: 1.5rem;
 }
 
 .sc-cell--today .sc-cell__day {
@@ -589,44 +900,57 @@ onBeforeUnmount(() => {
 }
 
 .sc-cell--past:not(.sc-cell--today) .sc-cell__day {
-  color: rgba(var(--v-theme-on-surface), 0.55);
+  color: rgba(var(--v-theme-on-surface), 0.46);
 }
 
 .sc-cell__count {
-  color: rgba(var(--v-theme-on-surface), 0.55);
-  font-size: 0.6875rem;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background-color: var(--mp-tile-bg, rgba(var(--v-theme-on-surface), 0.05));
+  color: rgba(var(--v-theme-on-surface), 0.58);
+  font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
+  font-weight: 500;
 }
 
 .sc-cell__events {
   display: flex;
   flex-direction: column;
-  gap: 0.25rem;
+  gap: 4px;
   min-block-size: 0;
 }
 
+/* L3 格子内无框条目单元 */
 .sc-cell-event {
   display: flex;
   align-items: center;
-  gap: 0.375rem;
+  gap: 6px;
   min-inline-size: 0;
-  padding: 0.1875rem;
-  border-radius: 6px;
-  background-color: rgba(var(--v-theme-on-surface), 0.05);
+  padding: 4px 6px;
+  border-radius: 7px;
+  background-color: var(--mp-tile-bg, rgba(var(--v-theme-on-surface), 0.04));
+  transition: background-color 140ms ease;
+}
+
+.sc-cell--has-items:hover .sc-cell-event {
+  background-color: var(--mp-tile-hover-bg, rgba(var(--v-theme-on-surface), 0.07));
 }
 
 .sc-cell-event--obtained {
-  opacity: 0.7;
+  opacity: 0.68;
 }
 
 .sc-cell-event__poster {
   flex: 0 0 auto;
-  border-radius: 3px;
-  inline-size: 1.25rem;
+  block-size: 30px;
+  inline-size: 20px;
+  border-radius: 4px;
+  overflow: hidden;
 }
 
 .sc-cell-event__fallback {
   block-size: 100%;
-  background-color: rgba(var(--v-theme-on-surface), 0.12);
+  background-color: rgba(var(--v-theme-on-surface), 0.1);
 }
 
 .sc-cell-event__text {
@@ -637,7 +961,7 @@ onBeforeUnmount(() => {
 .sc-cell-event__name {
   overflow: hidden;
   color: rgb(var(--v-theme-on-surface));
-  font-size: 0.75rem;
+  font-size: 12px;
   font-weight: 600;
   line-height: 1.25;
   text-overflow: ellipsis;
@@ -647,73 +971,156 @@ onBeforeUnmount(() => {
 .sc-cell-event__meta {
   display: flex;
   align-items: center;
-  gap: 0.25rem;
+  gap: 4px;
   overflow: hidden;
-  font-size: 0.6875rem;
+  margin-block-start: 1px;
+  color: rgba(var(--v-theme-on-surface), 0.72);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
   line-height: 1.2;
   white-space: nowrap;
 }
 
-.sc-cell-event__dot {
-  display: inline-block;
-  flex: 0 0 auto;
-  border-radius: 999px;
-  block-size: 0.5rem;
-  inline-size: 0.5rem;
+.sc-cell-event__time {
+  color: rgba(var(--v-theme-on-surface), 0.52);
 }
 
-.sc-dot--warning {
+.sc-dot {
+  display: inline-block;
+  flex: 0 0 auto;
+  block-size: 7px;
+  inline-size: 7px;
+  border-radius: 999px;
+}
+
+.sc-dot--morning {
   background-color: rgb(var(--v-theme-warning));
 }
 
-.sc-dot--info {
+.sc-dot--afternoon {
   background-color: rgb(var(--v-theme-info));
 }
 
-.sc-dot--primary {
+.sc-dot--evening {
   background-color: rgb(var(--v-theme-primary));
 }
 
-.sc-dot--secondary {
+.sc-dot--late {
+  background-color: #6366f1;
+}
+
+:global(html[data-theme='dark']) .sc-dot--late {
+  background-color: #818cf8;
+}
+
+.sc-dot--allday {
   background-color: rgb(var(--v-theme-secondary));
 }
 
-.sc-dot--3949AB {
-  background-color: #3949ab;
-}
-
 .sc-cell__more {
-  padding-inline: 0.25rem;
+  padding-inline: 4px;
   color: rgb(var(--v-theme-primary));
-  font-size: 0.6875rem;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  font-weight: 500;
 }
 
-/* 列表 */
+/* 窄屏单层列表容器 */
 .sc-agenda {
-  display: flex;
-  flex-direction: column;
-  gap: 0.75rem;
+  position: relative;
+  overflow: hidden;
+  border: var(--app-surface-border, 1px solid var(--mp-border-card, rgba(var(--v-theme-on-surface), 0.09)));
+  border-radius: var(--app-surface-radius, 12px);
+  background-color: rgb(var(--v-theme-surface));
+  box-shadow: var(--app-card-rest-shadow, none);
+}
+
+.sc-agenda--embedded {
+  border: 1px solid var(--mp-hairline, rgba(var(--v-theme-on-surface), 0.08));
+  border-radius: 10px;
+  background-color: transparent;
+  box-shadow: none;
 }
 
 .sc-agenda__empty {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 0.5rem;
-  padding-block: 3rem;
+  gap: 8px;
+  padding-block: 44px;
+  color: rgba(var(--v-theme-on-surface), 0.54);
+  font-size: 13px;
+}
+
+.sc-agenda__group + .sc-agenda__group {
+  border-block-start: 1px solid var(--mp-hairline, rgba(var(--v-theme-on-surface), 0.08));
+}
+
+.sc-agenda__day-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 9px 14px;
+  background-color: var(--mp-surface-recessed, rgba(var(--v-theme-on-surface), 0.03));
+  border-block-end: 1px solid var(--mp-hairline, rgba(var(--v-theme-on-surface), 0.06));
+}
+
+.sc-agenda__day-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: rgb(var(--v-theme-on-surface));
+  font-size: 13.5px;
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+}
+
+.sc-agenda__day-title.is-today {
+  color: rgb(var(--v-theme-primary));
+}
+
+.sc-agenda__today-tag {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: 5px;
+  background-color: rgba(var(--v-theme-primary), 0.14);
+  color: rgb(var(--v-theme-primary));
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.sc-agenda__day-count {
+  color: rgba(var(--v-theme-on-surface), 0.54);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.sc-agenda__items {
+  padding: 4px 6px 6px;
+}
+
+.sc-agenda__row + .sc-agenda__row {
+  border-block-start: 1px solid var(--mp-hairline, rgba(var(--v-theme-on-surface), 0.06));
+  margin-block-start: 2px;
+  padding-block-start: 2px;
 }
 
 /* 图例 */
 .sc-legend {
   display: flex;
   flex-wrap: wrap;
-  gap: 0.75rem;
-  padding-inline: 0.25rem;
+  align-items: center;
+  gap: 6px 14px;
+  padding-inline: 2px;
+  color: rgba(var(--v-theme-on-surface), 0.56);
+  font-size: 12px;
 }
 
 .sc-legend__item {
   display: inline-flex;
   align-items: center;
-  gap: 0.25rem;
+  gap: 5px;
 }
 </style>
