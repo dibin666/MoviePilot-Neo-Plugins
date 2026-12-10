@@ -164,3 +164,6 @@ cython_debug/
 
 node_modules
 .yarn
+
+# 插件后端需随仓库分发已编译的 Vue 联邦产物
+!plugins.v2/*/dist/
