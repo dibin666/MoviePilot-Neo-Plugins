@@ -73,3 +73,56 @@ export interface HostToast {
   success(message: string): unknown
   warning(message: string): unknown
 }
+
+// GitHub Gist 加速镜像预设项
+export interface GistMirrorOption {
+  title: string
+  value: string
+}
+
+// GitHub Gist 同步状态（后端 /gist/status 返回）
+export interface GistStatus {
+  enabled: boolean
+  auth_mode: 'oauth' | 'token'
+  authenticated: boolean
+  github_user: string
+  gist_id: string
+  gist_filename: string
+  gist_proxy: string
+  gist_public: boolean
+  raw_url: string
+  subscribe_url: string
+  html_url: string
+  last_sync_at: string
+  last_error: string
+  event_count: number
+  default_oauth_client_id: string
+  has_custom_oauth_client_id: boolean
+  system_github_proxy: string
+  mirrors: GistMirrorOption[]
+}
+
+// GitHub OAuth Device Flow 会话
+export interface GithubOAuthSession {
+  session_id: string
+  user_code: string
+  verification_uri: string
+  expires_in: number
+  interval: number
+}
+
+// GitHub OAuth 轮询结果
+export interface GithubOAuthPollResult extends Partial<GistStatus> {
+  status: 'pending' | 'slow_down' | 'authorized' | 'expired_token' | 'access_denied' | 'incorrect_device_code' | string
+  interval?: number
+  sync_ok?: boolean
+  verify_message?: string
+}
+
+// GitHub PAT 验证结果
+export interface GithubTokenVerifyResult {
+  login?: string
+  avatar_url?: string
+  scopes?: string[]
+  has_gist_scope?: boolean
+}

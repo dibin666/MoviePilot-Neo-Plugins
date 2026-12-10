@@ -1,14 +1,15 @@
 {
   "SubscribeCal": {
     "name": "订阅日历",
-    "description": "根据订阅生成追剧日历，支持 iCal 订阅、仪表盘时间轴与侧栏月历视图",
+    "description": "根据订阅生成追剧日历，支持本地与 GitHub Gist 加速 iCal 订阅、仪表盘时间轴与侧栏月历视图",
     "labels": "工具, 订阅",
-    "version": "2.1.0",
+    "version": "2.2.0",
     "icon": "https://raw.githubusercontent.com/dibin666/MoviePilot-Neo-Plugins/main/icons/calendar_a.png",
     "author": "dibin666",
     "level": 1,
     "release": true,
     "history": {
+      "2.2.0": "新增 GitHub Gist 云端自动同步与一键获取订阅地址：支持 GitHub OAuth 设备码（Device Flow）一键授权或 Personal Access Token 认证，订阅变更及刷新后自动推送私密/公开 Gist，无需公网即可在手机与电脑日历订阅；内置多条经实测可用的中国大陆 GitHub 加速节点下拉切换（含 EdgeOne、香港直连、Fastly 等）并支持自定义加速前缀，月历菜单同步支持一键复制 Gist 订阅链接与手动同步",
       "2.1.0": "适配最新 MoviePilot NEO（v2.16.27+）：修复离线图标集下侧栏及界面图标（mdi-calendar-month-outline 等）无法显示的问题；全面同步 NEO Quiet Workbench 无框层级视觉设计（中性炭黑暗色适配、分段筛选胶囊、无框凹槽分组设置、去除详情/配置弹窗重复标题栏与套娃边框、优化仪表盘卡片与移动端日程视图）",
       "2.0.1": "修复 NEO 下的界面问题：配置页改用 NEO 原生表单布局（开关溢出、域名截断、列表符号丢失）；未开启全局图片缓存时海报无法显示；仪表盘内容增长后卡片高度不更新导致被裁切；底部导航遮挡月历；深夜与晚间颜色难以区分",
       "2.0.0": "适配 MoviePilot NEO：新增侧栏月历页面与插件详情页；仪表盘适配 NEO 网格布局（自适应高度、编辑模式拖拽）；接入主程序 Toast 与媒体详情跳转；支持仅有 Bangumi 身份的订阅；订阅调整/删除/完成后自动更新日历；显示已获取剧集；ICS 符合 RFC 5545（全天事件、CRLF、折行与转义）；修复日期按 UTC 分组导致的跨天错位等问题",

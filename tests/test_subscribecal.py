@@ -6,7 +6,19 @@ import pytest
 import pytz
 
 import subscribecal
-from subscribecal import CalendarEvent, CalendarInfo, SubscribeCal, ics_fold
+from subscribecal import (
+    CalendarEvent,
+    CalendarInfo,
+    GIST_AUTH_DATA_KEY,
+    GIST_META_DATA_KEY,
+    SubscribeCal,
+    TOKEN_KEEP_SENTINEL,
+    build_gist_raw_url,
+    build_gist_subscribe_url,
+    ics_fold,
+    normalize_gist_filename,
+    normalize_proxy_prefix,
+)
 
 
 def make_sub(**kwargs):
@@ -37,6 +49,9 @@ def plugin(monkeypatch):
     for key in instance.keys:
         instance.del_data(key)
     instance.del_data("__key__")
+    instance.del_data(GIST_AUTH_DATA_KEY)
+    instance.del_data(GIST_META_DATA_KEY)
+    instance._oauth_sessions.clear()
 
 
 def tv_info(today):
@@ -252,6 +267,7 @@ def test_api_routes(plugin, monkeypatch):
     monkeypatch.setattr(plugin, "full_update", lambda cache=False: None)
 
     app = FastAPI()
+    app.dependency_overrides[subscribecal.get_current_admin] = lambda: SimpleNamespace(name="admin")
     for api in plugin.get_api():
         api = dict(api)
         api.pop("auth", None)
@@ -275,3 +291,196 @@ def test_api_routes(plugin, monkeypatch):
 
     resp = client.post("/refresh")
     assert resp.json()["success"] is True
+
+    resp = client.get("/gist/status")
+    status_data = resp.json()
+    assert status_data["success"] is True
+    assert status_data["data"]["authenticated"] is False
+    assert len(status_data["data"]["mirrors"]) >= 5
+
+
+def test_gist_url_and_proxy_helpers():
+    assert normalize_proxy_prefix("") == ""
+    assert normalize_proxy_prefix("edgeone.gh-proxy.org") == "https://edgeone.gh-proxy.org/"
+    assert normalize_proxy_prefix("https://gh-proxy.org///") == "https://gh-proxy.org/"
+    assert normalize_gist_filename("../evil/my-cal") == "my-cal.ics"
+    assert normalize_gist_filename("") == "calendar.ics"
+    raw = build_gist_raw_url("dibin666", "abc123", "mycal")
+    assert raw == "https://gist.githubusercontent.com/dibin666/abc123/raw/mycal.ics"
+    assert build_gist_subscribe_url(raw, "") == raw
+    assert build_gist_subscribe_url(raw, "https://edgeone.gh-proxy.org") == (
+        "https://edgeone.gh-proxy.org/https://gist.githubusercontent.com/dibin666/abc123/raw/mycal.ics"
+    )
+
+
+def test_token_keep_sentinel_and_clear(plugin):
+    plugin.init_plugin({
+        "enabled": True,
+        "gist_enabled": False,
+        "github_auth_mode": "token",
+        "github_token": "ghp_secret_123",
+        "github_user": "dibin666",
+    })
+    assert plugin._github_token == "ghp_secret_123"
+    status = plugin.api_gist_status().data
+    assert status["authenticated"] is True
+    assert "ghp_secret_123" not in str(status)
+
+    # 保存其他配置时携带 __KEEP__ 保留原 Token
+    plugin.init_plugin({
+        "enabled": True,
+        "gist_enabled": False,
+        "github_token": TOKEN_KEEP_SENTINEL,
+        "gist_proxy": "https://hk.gh-proxy.org/",
+    })
+    assert plugin._github_token == "ghp_secret_123"
+    assert plugin._gist_proxy == "https://hk.gh-proxy.org/"
+
+    # 显式传入空字符串时清除 Token
+    plugin.init_plugin({"enabled": True, "github_token": ""})
+    assert plugin._github_token == ""
+    assert plugin.api_gist_status().data["authenticated"] is False
+
+
+def test_verify_github_token_scopes(plugin, monkeypatch):
+    monkeypatch.setattr(
+        plugin,
+        "_github_request",
+        lambda method, url, token=None, **kw: (200, {"login": "dibin666"}, {"x-oauth-scopes": "repo, gist"}),
+    )
+    ok, msg, info = plugin.verify_github_token("ghp_ok")
+    assert ok is True and info["login"] == "dibin666" and "dibin666" in msg
+
+    monkeypatch.setattr(
+        plugin,
+        "_github_request",
+        lambda method, url, token=None, **kw: (200, {"login": "dibin666"}, {"x-oauth-scopes": "repo"}),
+    )
+    ok, msg, info = plugin.verify_github_token("ghp_no_gist")
+    assert ok is False and "gist" in msg and info["has_gist_scope"] is False
+
+    # Fine-grained PAT 不返回 x-oauth-scopes，应允许通过
+    monkeypatch.setattr(
+        plugin,
+        "_github_request",
+        lambda method, url, token=None, **kw: (200, {"login": "dibin666"}, {}),
+    )
+    ok, _, _ = plugin.verify_github_token("github_pat_fine")
+    assert ok is True
+
+
+def test_sync_to_gist_create_patch_dedup_and_404_recreate(plugin, monkeypatch):
+    today = datetime.date(2026, 10, 24)
+    key = plugin.media_process(plugin._test_subs[0], tv_info(today))
+    plugin.save_keys([key])
+    plugin.init_plugin({
+        "enabled": True,
+        "gist_enabled": False,
+        "github_token": "ghp_sync",
+        "gist_proxy": "https://edgeone.gh-proxy.org/",
+    })
+
+    calls = []
+
+    def fake_request(method, url, token=None, json_body=None, headers=None):
+        calls.append((method, url, json_body))
+        if method == "POST" and url.endswith("/gists"):
+            return 201, {
+                "id": "gist001" if len(calls) == 1 else "gist002",
+                "owner": {"login": "dibin666"},
+                "html_url": "https://gist.github.com/dibin666/gist001",
+            }, {}
+        if method == "PATCH" and url.endswith("/gists/gist001"):
+            if len(calls) == 2:
+                return 200, {
+                    "id": "gist001",
+                    "owner": {"login": "dibin666"},
+                    "html_url": "https://gist.github.com/dibin666/gist001",
+                }, {}
+            return 404, {"message": "Not Found"}, {}
+        raise AssertionError(f"unexpected call: {method} {url}")
+
+    monkeypatch.setattr(plugin, "_github_request", fake_request)
+
+    # 1) 首次创建 Gist（默认私密）
+    ok, _, data = plugin.sync_to_gist(force=True)
+    assert ok is True
+    assert calls[0][0] == "POST" and calls[0][2]["public"] is False
+    assert data["gist_id"] == "gist001"
+    assert data["subscribe_url"] == (
+        "https://edgeone.gh-proxy.org/https://gist.githubusercontent.com/dibin666/gist001/raw/calendar.ics"
+    )
+
+    # 2) 内容未变化且 force=False 时跳过写入
+    ok, msg, _ = plugin.sync_to_gist(force=False)
+    assert ok is True and "无变化" in msg and len(calls) == 1
+
+    # 3) force=True 时 PATCH 更新现有 Gist
+    ok, _, _ = plugin.sync_to_gist(force=True)
+    assert ok is True and calls[1][0] == "PATCH"
+
+    # 4) 原 Gist 返回 404 时自动重建新 Gist
+    ok, _, data = plugin.sync_to_gist(force=True)
+    assert ok is True
+    assert calls[2][0] == "PATCH" and calls[3][0] == "POST"
+    assert data["gist_id"] == "gist002"
+
+
+def test_github_oauth_device_flow(plugin, monkeypatch):
+    today = datetime.date(2026, 10, 24)
+    key = plugin.media_process(plugin._test_subs[0], tv_info(today))
+    plugin.save_keys([key])
+
+    poll_step = {"count": 0}
+
+    def fake_request(method, url, token=None, json_body=None, headers=None):
+        if url == subscribecal.GITHUB_DEVICE_CODE_URL:
+            return 200, {
+                "device_code": "dev_123",
+                "user_code": "ABCD-EFGH",
+                "verification_uri": "https://github.com/login/device",
+                "expires_in": 900,
+                "interval": 5,
+            }, {}
+        if url == subscribecal.GITHUB_OAUTH_TOKEN_URL:
+            poll_step["count"] += 1
+            if poll_step["count"] == 1:
+                return 200, {"error": "authorization_pending"}, {}
+            if poll_step["count"] == 2:
+                return 200, {"error": "slow_down", "interval": 10}, {}
+            return 200, {"access_token": "gho_oauth_token", "token_type": "bearer", "scope": "gist"}, {}
+        if url.endswith("/user"):
+            return 200, {"login": "dibin666"}, {"x-oauth-scopes": "gist"}
+        if method == "POST" and url.endswith("/gists"):
+            return 201, {
+                "id": "gist_oauth",
+                "owner": {"login": "dibin666"},
+                "html_url": "https://gist.github.com/dibin666/gist_oauth",
+            }, {}
+        raise AssertionError(f"unexpected call: {method} {url}")
+
+    monkeypatch.setattr(plugin, "_github_request", fake_request)
+
+    start_resp = plugin.api_github_oauth_start({}, None)
+    assert start_resp.success is True
+    session_id = start_resp.data["session_id"]
+    assert start_resp.data["user_code"] == "ABCD-EFGH"
+
+    poll1 = plugin.api_github_oauth_poll({"session_id": session_id}, None)
+    assert poll1.success is True and poll1.data["status"] == "pending"
+
+    poll2 = plugin.api_github_oauth_poll({"session_id": session_id}, None)
+    assert poll2.success is True and poll2.data["status"] == "slow_down" and poll2.data["interval"] == 10
+
+    poll3 = plugin.api_github_oauth_poll(
+        {"session_id": session_id, "gist_proxy": "https://hk.gh-proxy.org/"},
+        None,
+    )
+    assert poll3.success is True
+    assert poll3.data["status"] == "authorized"
+    assert poll3.data["authenticated"] is True
+    assert poll3.data["gist_id"] == "gist_oauth"
+    assert poll3.data["subscribe_url"].startswith("https://hk.gh-proxy.org/https://gist.githubusercontent.com/")
+
+    logout_resp = plugin.api_github_oauth_logout(None)
+    assert logout_resp.success is True and logout_resp.data["authenticated"] is False

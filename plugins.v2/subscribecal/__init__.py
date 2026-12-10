@@ -1,14 +1,17 @@
 import datetime
+import hashlib
 import re
 import statistics
 import threading
+import time
 import uuid
 from typing import Any, Dict, Iterable, List, Mapping, Optional, Tuple, Union
+from urllib.parse import quote
 
 import pytz
 from apscheduler.schedulers.background import BackgroundScheduler
 from apscheduler.triggers.cron import CronTrigger
-from fastapi import Response
+from fastapi import Body, Depends, Response
 from pydantic import BaseModel
 
 from app import schemas
@@ -18,6 +21,7 @@ from app.core.event import Event, eventmanager
 from app.db.downloadhistory_oper import DownloadHistoryOper
 from app.db.models.subscribe import Subscribe
 from app.db.subscribe_oper import SubscribeOper
+from app.db.user_oper import get_current_admin
 from app.log import logger
 from app.modules.themoviedb.tmdbapi import TmdbApi
 from app.plugins import _PluginBase
@@ -30,6 +34,34 @@ result_cache = Cache(maxsize=1000, ttl=3600 * 12)
 # Bangumi 公共接口
 BANGUMI_API_BASE = "https://api.bgm.tv"
 
+# GitHub API / OAuth 端点（鉴权与写入严格直连官方域名，绝不经由公共镜像站）
+GITHUB_API_BASE = "https://api.github.com"
+GITHUB_DEVICE_CODE_URL = "https://github.com/login/device/code"
+GITHUB_OAUTH_TOKEN_URL = "https://github.com/login/oauth/access_token"
+GITHUB_GIST_RAW_BASE = "https://gist.githubusercontent.com"
+
+# 插件内置公开 OAuth App Client ID（已开启 GitHub Device Flow，无需 Client Secret）
+DEFAULT_GITHUB_OAUTH_CLIENT_ID = "Ov23limvKrKEoBPx3Qf3"
+
+# 前端未修改已保存 Token 时提交的保留哨兵值
+TOKEN_KEEP_SENTINEL = "__KEEP__"
+
+# 插件数据内部保留键
+GIST_AUTH_DATA_KEY = "__github_auth__"
+GIST_META_DATA_KEY = "__gist_meta__"
+
+# 经实测支持 gist.githubusercontent.com 的国内稳定加速节点预设
+GITHUB_GIST_MIRRORS: List[Dict[str, str]] = [
+    {"title": "直连 GitHub（不加速）", "value": ""},
+    {"title": "Tencent EdgeOne（edgeone.gh-proxy.org · 推荐）", "value": "https://edgeone.gh-proxy.org/"},
+    {"title": "香港直连节点（hk.gh-proxy.org）", "value": "https://hk.gh-proxy.org/"},
+    {"title": "Fastly CDN（cdn.gh-proxy.org）", "value": "https://cdn.gh-proxy.org/"},
+    {"title": "GH-Proxy 主站（gh-proxy.org）", "value": "https://gh-proxy.org/"},
+    {"title": "GH-Proxy 全球（gh-proxy.com）", "value": "https://gh-proxy.com/"},
+    {"title": "GHFast 加速（ghfast.top）", "value": "https://ghfast.top/"},
+    {"title": "YYLX 加速（git.yylx.win）", "value": "https://git.yylx.win/"},
+]
+
 # 日历 UTC 时间格式
 ICS_DATETIME_FORMAT = "%Y%m%dT%H%M%SZ"
 
@@ -38,6 +70,46 @@ SUBSCRIBE_CALENDAR_FIELDS = (
     "tmdbid", "bangumiid", "doubanid", "media_source", "media_id",
     "season", "year", "name", "type", "episode_group", "best_version",
 )
+
+
+def normalize_proxy_prefix(value: Optional[str]) -> str:
+    """规整 GitHub 加速地址前缀（确保带协议与尾部斜杠，留空表示直连）。"""
+    text = str(value or "").strip()
+    if not text:
+        return ""
+    if not re.match(r"^https?://", text, flags=re.IGNORECASE):
+        text = f"https://{text}"
+    return text.rstrip("/") + "/"
+
+
+def normalize_gist_filename(value: Optional[str]) -> str:
+    """规整 Gist 文件名，禁止路径穿越并确保以 .ics 结尾。"""
+    name = str(value or "").strip().replace("\\", "/").rsplit("/", 1)[-1]
+    name = re.sub(r"[^A-Za-z0-9._\-\u4e00-\u9fff]+", "_", name).strip("._")
+    if not name:
+        return "calendar.ics"
+    if not name.lower().endswith(".ics"):
+        name = f"{name}.ics"
+    return name
+
+
+def build_gist_raw_url(owner: Optional[str], gist_id: Optional[str], filename: Optional[str] = "calendar.ics") -> str:
+    """构造不含 commit SHA 的 Gist 稳定 Raw 订阅地址（始终指向最新版本）。"""
+    clean_owner = str(owner or "").strip()
+    clean_id = str(gist_id or "").strip()
+    if not clean_owner or not clean_id:
+        return ""
+    clean_file = normalize_gist_filename(filename)
+    return f"{GITHUB_GIST_RAW_BASE}/{quote(clean_owner, safe='')}/{quote(clean_id, safe='')}/raw/{quote(clean_file, safe='.-_')}"
+
+
+def build_gist_subscribe_url(raw_url: Optional[str], proxy_prefix: Optional[str] = "") -> str:
+    """按所选加速前缀生成最终可订阅的 Gist iCal 链接。"""
+    clean_raw = str(raw_url or "").strip()
+    if not clean_raw:
+        return ""
+    prefix = normalize_proxy_prefix(proxy_prefix)
+    return f"{prefix}{clean_raw}" if prefix else clean_raw
 
 
 def get_tz() -> datetime.tzinfo:
@@ -311,11 +383,11 @@ class SubscribeCal(_PluginBase):
     # 插件名称
     plugin_name = "订阅日历"
     # 插件描述
-    plugin_desc = "根据订阅生成追剧日历，支持 iCal 订阅、仪表盘时间轴与侧栏月历视图"
+    plugin_desc = "根据订阅生成追剧日历，支持本地与 GitHub Gist 加速 iCal 订阅、仪表盘时间轴与侧栏月历视图"
     # 插件图标
     plugin_icon = "https://raw.githubusercontent.com/dibin666/MoviePilot-Neo-Plugins/main/icons/calendar_a.png"
     # 插件版本
-    plugin_version = "2.1.0"
+    plugin_version = "2.2.0"
     # 插件作者
     plugin_author = "dibin666"
     # 作者主页
@@ -331,6 +403,8 @@ class SubscribeCal(_PluginBase):
     _scheduler: Optional[BackgroundScheduler] = None
     _search_sub_region = "plugin.subscribecal.search_sub"
     _update_lock = threading.Lock()
+    _gist_lock = threading.Lock()
+    _oauth_sessions: Dict[str, Dict[str, Any]] = {}
 
     # 配置属性
     _enabled: bool = False
@@ -341,6 +415,16 @@ class SubscribeCal(_PluginBase):
     _interval_minutes: int = 15
     _dashboard_size: int = 6
     _sidebar_nav: bool = True
+    # GitHub Gist 自动同步配置
+    _gist_enabled: bool = False
+    _github_auth_mode: str = "oauth"
+    _github_token: str = ""
+    _github_user: str = ""
+    _github_oauth_client_id: str = ""
+    _gist_id: str = ""
+    _gist_filename: str = "calendar.ics"
+    _gist_proxy: str = ""
+    _gist_public: bool = False
 
     _config_keys = (
         "enabled",
@@ -351,6 +435,14 @@ class SubscribeCal(_PluginBase):
         "interval_minutes",
         "dashboard_size",
         "sidebar_nav",
+        "gist_enabled",
+        "github_auth_mode",
+        "github_user",
+        "github_oauth_client_id",
+        "gist_id",
+        "gist_filename",
+        "gist_proxy",
+        "gist_public",
     )
 
     def init_plugin(self, config: dict = None):
@@ -360,6 +452,25 @@ class SubscribeCal(_PluginBase):
 
         if self._onlyonce:
             self.schedule_once()
+        elif self._enabled and self._gist_enabled and self._github_token and not self._gist_id:
+            # 首次开启 Gist 同步且尚无 Gist ID 时，后台自动初始化创建一次
+            self._schedule_gist_sync(force=True)
+
+    def _load_stored_github_auth(self) -> Dict[str, Any]:
+        """从插件私有数据读取已持久化的 GitHub 凭证。"""
+        raw = self.get_data(key=GIST_AUTH_DATA_KEY)
+        return dict(raw) if isinstance(raw, dict) else {}
+
+    def _save_stored_github_auth(self, token: str, user: str = "", mode: str = "oauth"):
+        """持久化或清除 GitHub 凭证（与前端配置 JSON 隔离，防止保存普通配置时覆盖）。"""
+        clean_token = str(token or "").strip()
+        if clean_token:
+            self.save_data(
+                key=GIST_AUTH_DATA_KEY,
+                value={"token": clean_token, "user": str(user or "").strip(), "mode": mode},
+            )
+        else:
+            self.del_data(key=GIST_AUTH_DATA_KEY)
 
     def load_config(self, config: dict):
         """加载并规整配置。"""
@@ -374,6 +485,42 @@ class SubscribeCal(_PluginBase):
         self._calname = str(self._calname or "").strip() or "追剧日历"
         self._interval_minutes = self._to_int(self._interval_minutes, 15, 0, 1440)
         self._dashboard_size = self._to_int(self._dashboard_size, 6, 1, 12)
+
+        # GitHub Gist 配置规整
+        self._gist_enabled = bool(self._gist_enabled)
+        auth_mode = str(self._github_auth_mode or "oauth").strip().lower()
+        self._github_auth_mode = auth_mode if auth_mode in ("oauth", "token") else "oauth"
+        self._github_user = str(self._github_user or "").strip()
+        self._github_oauth_client_id = str(self._github_oauth_client_id or "").strip()
+        self._gist_id = str(self._gist_id or "").strip()
+        self._gist_filename = normalize_gist_filename(self._gist_filename)
+        self._gist_proxy = normalize_proxy_prefix(self._gist_proxy)
+        self._gist_public = bool(self._gist_public)
+
+        # 处理 GitHub Token（支持前端传入 __KEEP__ 保留已有凭证、写入新 Token 或显式清空）
+        stored_auth = self._load_stored_github_auth()
+        stored_token = str(stored_auth.get("token") or "").strip()
+        if "github_token" in config:
+            raw_token = str(config.get("github_token") or "").strip()
+            if raw_token == TOKEN_KEEP_SENTINEL:
+                self._github_token = stored_token or self._github_token
+                if not self._github_user and stored_auth.get("user"):
+                    self._github_user = str(stored_auth.get("user") or "").strip()
+            elif raw_token:
+                if stored_token and raw_token != stored_token:
+                    self._github_user = ""
+                self._github_token = raw_token
+                self._save_stored_github_auth(raw_token, self._github_user, self._github_auth_mode)
+            else:
+                self._github_token = ""
+                self._github_user = ""
+                self._save_stored_github_auth("")
+            # 清理配置表中的 github_token 临时字段，统一收口到插件私有存储
+            self.__update_config()
+        else:
+            self._github_token = stored_token
+            if not self._github_user and stored_auth.get("user"):
+                self._github_user = str(stored_auth.get("user") or "").strip()
 
     @staticmethod
     def _to_int(value: Any, default: int, minimum: int, maximum: int) -> int:
@@ -420,6 +567,14 @@ class SubscribeCal(_PluginBase):
             "interval_minutes": 15,
             "dashboard_size": 6,
             "sidebar_nav": True,
+            "gist_enabled": False,
+            "github_auth_mode": "oauth",
+            "github_user": "",
+            "github_oauth_client_id": "",
+            "gist_id": "",
+            "gist_filename": "calendar.ics",
+            "gist_proxy": "",
+            "gist_public": False,
         }
 
     def get_page(self) -> Optional[List[dict]]:
@@ -526,6 +681,54 @@ class SubscribeCal(_PluginBase):
                 "summary": "刷新日历数据",
                 "description": "后台重新获取全部订阅的播出信息",
             },
+            {
+                "path": "/gist/status",
+                "endpoint": self.api_gist_status,
+                "methods": ["GET"],
+                "auth": "bear",
+                "summary": "获取 GitHub Gist 同步状态",
+                "description": "返回 GitHub 认证状态、Gist 订阅链接与国内加速节点预设",
+            },
+            {
+                "path": "/gist/sync",
+                "endpoint": self.api_gist_sync,
+                "methods": ["POST"],
+                "auth": "bear",
+                "summary": "同步日历到 GitHub Gist",
+                "description": "立即创建或更新 GitHub Gist 并返回最新订阅地址",
+            },
+            {
+                "path": "/github/token/verify",
+                "endpoint": self.api_verify_github_token,
+                "methods": ["POST"],
+                "auth": "bear",
+                "summary": "验证 GitHub Token",
+                "description": "校验 GitHub Personal Access Token 有效性及 gist 权限",
+            },
+            {
+                "path": "/github/oauth/start",
+                "endpoint": self.api_github_oauth_start,
+                "methods": ["POST"],
+                "auth": "bear",
+                "summary": "发起 GitHub OAuth 设备码授权",
+                "description": "使用 GitHub Device Flow 获取设备验证码和验证地址",
+            },
+            {
+                "path": "/github/oauth/poll",
+                "endpoint": self.api_github_oauth_poll,
+                "methods": ["POST"],
+                "auth": "bear",
+                "summary": "轮询 GitHub OAuth 授权结果",
+                "description": "查询用户是否已在 GitHub 确认设备码授权并自动完成同步",
+            },
+            {
+                "path": "/github/oauth/logout",
+                "endpoint": self.api_github_oauth_logout,
+                "methods": ["POST"],
+                "auth": "bear",
+                "summary": "解除 GitHub 授权",
+                "description": "清除已保存的 GitHub Token 与绑定账号信息",
+            },
         ]
 
     def get_dashboard(self, key: str = "", **kwargs) -> Optional[
@@ -543,12 +746,468 @@ class SubscribeCal(_PluginBase):
         )
 
     # ------------------------------------------------------------------ #
+    # GitHub OAuth / Token / Gist 自动同步
+    # ------------------------------------------------------------------ #
+
+    def _github_headers(self, token: Optional[str] = None) -> Dict[str, str]:
+        """构造 GitHub API 请求头。"""
+        headers = {
+            "Accept": "application/vnd.github+json",
+            "User-Agent": "MoviePilot-SubscribeCal/2.2",
+            "X-GitHub-Api-Version": "2022-11-28",
+        }
+        if token:
+            headers["Authorization"] = f"Bearer {token}"
+        return headers
+
+    def _github_request(
+        self,
+        method: str,
+        url: str,
+        token: Optional[str] = None,
+        json_body: Optional[Dict[str, Any]] = None,
+        headers: Optional[Dict[str, str]] = None,
+    ) -> Tuple[int, Any, Dict[str, str]]:
+        """请求 GitHub 官方接口（始终仅走系统代理 settings.PROXY，绝不经过第三方加速站）。"""
+        req_headers = self._github_headers(token)
+        if headers:
+            req_headers.update(headers)
+        req = RequestUtils(headers=req_headers, proxies=settings.PROXY, timeout=20)
+        resp = req.request(method=method.upper(), url=url, json=json_body)
+        if resp is None:
+            return 0, None, {}
+        resp_headers = {k.lower(): v for k, v in (getattr(resp, "headers", None) or {}).items()}
+        try:
+            data = resp.json()
+        except Exception:
+            data = getattr(resp, "text", None)
+        return int(getattr(resp, "status_code", 0) or 0), data, resp_headers
+
+    def _get_gist_meta(self) -> Dict[str, Any]:
+        """读取最近一次 Gist 同步元信息。"""
+        raw = self.get_data(key=GIST_META_DATA_KEY)
+        return dict(raw) if isinstance(raw, dict) else {}
+
+    def _save_gist_meta(self, meta: Dict[str, Any]):
+        """保存最近一次 Gist 同步元信息。"""
+        self.save_data(key=GIST_META_DATA_KEY, value=meta)
+
+    def _build_gist_status_payload(self) -> Dict[str, Any]:
+        """汇总前端展示所需的 Gist 同步状态（绝不返回明文 Token）。"""
+        meta = self._get_gist_meta()
+        owner = self._github_user or str(meta.get("owner") or "")
+        gist_id = self._gist_id or str(meta.get("gist_id") or "")
+        filename = normalize_gist_filename(self._gist_filename)
+        raw_url = build_gist_raw_url(owner, gist_id, filename)
+        subscribe_url = build_gist_subscribe_url(raw_url, self._gist_proxy)
+        html_url = str(meta.get("html_url") or (f"https://gist.github.com/{owner}/{gist_id}" if owner and gist_id else ""))
+        return {
+            "enabled": self._gist_enabled,
+            "auth_mode": self._github_auth_mode,
+            "authenticated": bool(self._github_token),
+            "github_user": owner,
+            "gist_id": gist_id,
+            "gist_filename": filename,
+            "gist_proxy": self._gist_proxy,
+            "gist_public": self._gist_public,
+            "raw_url": raw_url,
+            "subscribe_url": subscribe_url,
+            "html_url": html_url,
+            "last_sync_at": meta.get("last_sync_at") or "",
+            "last_error": meta.get("last_error") or "",
+            "event_count": int(meta.get("event_count") or 0),
+            "default_oauth_client_id": DEFAULT_GITHUB_OAUTH_CLIENT_ID,
+            "has_custom_oauth_client_id": bool(self._github_oauth_client_id),
+            "system_github_proxy": normalize_proxy_prefix(getattr(settings, "GITHUB_PROXY", "")),
+            "mirrors": GITHUB_GIST_MIRRORS,
+        }
+
+    def verify_github_token(self, token: str) -> Tuple[bool, str, Dict[str, Any]]:
+        """校验 GitHub Token 有效性并检查是否具备 gist 权限。"""
+        clean_token = str(token or "").strip()
+        if not clean_token:
+            return False, "请先填写 GitHub Token", {}
+        status, data, headers = self._github_request("GET", f"{GITHUB_API_BASE}/user", token=clean_token)
+        if status == 0:
+            return False, "无法连接 GitHub API，请检查网络或系统代理配置", {}
+        if status == 401:
+            return False, "GitHub Token 无效或已过期", {}
+        if status != 200 or not isinstance(data, dict) or not data.get("login"):
+            detail = data.get("message") if isinstance(data, dict) else f"HTTP {status}"
+            return False, f"GitHub 验证失败：{detail}", {}
+
+        raw_scopes = headers.get("x-oauth-scopes", "")
+        scopes = [item.strip() for item in raw_scopes.split(",") if item.strip()]
+        # Fine-grained PAT 不返回 x-oauth-scopes，留给实际写 Gist 时校验；Classic PAT 显式校验 gist 权限
+        has_gist_scope = (not scopes) or ("gist" in scopes)
+        info = {
+            "login": data.get("login"),
+            "avatar_url": data.get("avatar_url") or "",
+            "scopes": scopes,
+            "has_gist_scope": has_gist_scope,
+        }
+        if not has_gist_scope:
+            return False, f"账号 @{info['login']} 的 Token 缺少 gist 权限，请勾选 gist 后重新生成", info
+        return True, f"验证成功：@{info['login']}", info
+
+    def _schedule_gist_sync(self, force: bool = False):
+        """在后台线程异步同步日历到 GitHub Gist，不阻塞主事件或保存流程。"""
+        if not self._enabled or not self._gist_enabled or not self._github_token:
+            return
+        threading.Thread(
+            target=self.sync_to_gist,
+            kwargs={"force": force, "allow_refresh": False},
+            daemon=True,
+        ).start()
+
+    def sync_to_gist(
+        self,
+        force: bool = False,
+        allow_refresh: bool = False,
+        overrides: Optional[Dict[str, Any]] = None,
+    ) -> Tuple[bool, str, Dict[str, Any]]:
+        """将当前日历 ICS 内容创建或更新到 GitHub Gist。"""
+        overrides = overrides or {}
+        raw_token = overrides.get("github_token")
+        if raw_token and str(raw_token).strip() != TOKEN_KEEP_SENTINEL:
+            token = str(raw_token).strip()
+        else:
+            token = self._github_token
+        if not token:
+            return False, "尚未配置 GitHub Token 或完成 OAuth 授权", self._build_gist_status_payload()
+
+        calname = str(overrides.get("calname") or self._calname or "追剧日历").strip() or "追剧日历"
+        filename = normalize_gist_filename(overrides.get("gist_filename") or self._gist_filename)
+        gist_id = str(overrides.get("gist_id") if overrides.get("gist_id") is not None else self._gist_id).strip()
+        gist_public = bool(overrides["gist_public"]) if "gist_public" in overrides else self._gist_public
+        gist_proxy = normalize_proxy_prefix(
+            overrides.get("gist_proxy") if overrides.get("gist_proxy") is not None else self._gist_proxy
+        )
+
+        if not self._gist_lock.acquire(blocking=False):
+            return True, "正在同步到 GitHub Gist，请稍候", self._build_gist_status_payload()
+
+        try:
+            if allow_refresh and not self.keys:
+                self.full_update(cache=True, sync_gist=False)
+
+            events = self._collect_stored_events(self.keys)
+            ics_content = self.generate_ics_content(events, calname=calname)
+            stable_content = re.sub(r"^DTSTAMP:.*$", "", ics_content, flags=re.MULTILINE)
+            content_hash = hashlib.sha256(stable_content.encode("utf-8")).hexdigest()
+
+            meta = self._get_gist_meta()
+            if (
+                not force
+                and gist_id
+                and meta.get("gist_id") == gist_id
+                and meta.get("gist_filename") == filename
+                and meta.get("content_hash") == content_hash
+                and meta.get("owner")
+            ):
+                logger.debug("订阅日历 ICS 内容无变化，跳过本次 GitHub Gist 写入")
+                return True, "日历内容无变化，无需重复同步", self._build_gist_status_payload()
+
+            description = f"MoviePilot 订阅日历 - {calname}"
+            payload = {
+                "description": description,
+                "files": {filename: {"content": ics_content}},
+            }
+
+            status, data = 0, None
+            if gist_id:
+                status, data, _ = self._github_request(
+                    "PATCH",
+                    f"{GITHUB_API_BASE}/gists/{quote(gist_id, safe='')}",
+                    token=token,
+                    json_body=payload,
+                )
+                if status == 404:
+                    logger.warning(f"原 Gist ({gist_id}) 不存在，将自动重新创建")
+                    gist_id = ""
+
+            if not gist_id:
+                create_body = {**payload, "public": gist_public}
+                status, data, _ = self._github_request(
+                    "POST",
+                    f"{GITHUB_API_BASE}/gists",
+                    token=token,
+                    json_body=create_body,
+                )
+
+            if status not in (200, 201) or not isinstance(data, dict) or not data.get("id"):
+                detail = (
+                    data.get("message")
+                    if isinstance(data, dict) and data.get("message")
+                    else ("无法连接 GitHub API，请检查网络或系统代理" if status == 0 else f"HTTP {status}")
+                )
+                err_msg = f"同步到 GitHub Gist 失败：{detail}"
+                logger.error(err_msg)
+                meta["last_error"] = err_msg
+                self._save_gist_meta(meta)
+                return False, err_msg, self._build_gist_status_payload()
+
+            new_gist_id = str(data.get("id") or "").strip()
+            owner = str((data.get("owner") or {}).get("login") or self._github_user or "").strip()
+            html_url = str(data.get("html_url") or "").strip()
+            now_text = datetime.datetime.now(get_tz()).strftime("%Y-%m-%d %H:%M:%S")
+
+            # 将新创建/更新后的 Gist ID、用户名与表单参数同步持久化
+            config_changed = False
+            auth_mode = str(overrides.get("github_auth_mode") or "").strip().lower()
+            if auth_mode in ("oauth", "token") and auth_mode != self._github_auth_mode:
+                self._github_auth_mode = auth_mode
+                config_changed = True
+            if "gist_enabled" in overrides and bool(overrides["gist_enabled"]) != self._gist_enabled:
+                self._gist_enabled = bool(overrides["gist_enabled"])
+                config_changed = True
+            if token != self._github_token:
+                self._github_token = token
+                self._save_stored_github_auth(token, owner, self._github_auth_mode)
+            elif owner and owner != self._github_user:
+                self._save_stored_github_auth(token, owner, self._github_auth_mode)
+            if new_gist_id and new_gist_id != self._gist_id:
+                self._gist_id = new_gist_id
+                config_changed = True
+            if owner and owner != self._github_user:
+                self._github_user = owner
+                config_changed = True
+            if filename != self._gist_filename:
+                self._gist_filename = filename
+                config_changed = True
+            if "gist_proxy" in overrides and gist_proxy != self._gist_proxy:
+                self._gist_proxy = gist_proxy
+                config_changed = True
+            if "gist_public" in overrides and gist_public != self._gist_public:
+                self._gist_public = gist_public
+                config_changed = True
+            if config_changed:
+                self.__update_config()
+
+            self._save_gist_meta(
+                {
+                    "gist_id": new_gist_id,
+                    "owner": owner,
+                    "gist_filename": filename,
+                    "html_url": html_url,
+                    "content_hash": content_hash,
+                    "last_sync_at": now_text,
+                    "last_error": "",
+                    "event_count": len(events),
+                }
+            )
+            logger.info(f"订阅日历已同步到 GitHub Gist（{new_gist_id}），共 {len(events)} 条日程")
+            return True, f"已同步到 GitHub Gist（共 {len(events)} 条日程）", self._build_gist_status_payload()
+        except Exception as err:
+            err_msg = f"同步到 GitHub Gist 异常：{err}"
+            logger.error(err_msg, exc_info=True)
+            meta = self._get_gist_meta()
+            meta["last_error"] = err_msg
+            self._save_gist_meta(meta)
+            return False, err_msg, self._build_gist_status_payload()
+        finally:
+            self._gist_lock.release()
+
+    def api_gist_status(self) -> schemas.Response:
+        """获取当前 GitHub Gist 同步状态与订阅地址。"""
+        return schemas.Response(success=True, data=self._build_gist_status_payload())
+
+    def api_gist_sync(
+        self,
+        payload: Dict[str, Any] = Body(default_factory=dict),
+        _: Any = Depends(get_current_admin),
+    ) -> schemas.Response:
+        """立即手动同步日历到 GitHub Gist。"""
+        ok, message, data = self.sync_to_gist(
+            force=True,
+            allow_refresh=True,
+            overrides=payload if isinstance(payload, dict) else {},
+        )
+        return schemas.Response(success=ok, message=message, data=data)
+
+    def api_verify_github_token(
+        self,
+        payload: Dict[str, Any] = Body(default_factory=dict),
+        _: Any = Depends(get_current_admin),
+    ) -> schemas.Response:
+        """校验 GitHub Personal Access Token 并返回所属账号。"""
+        raw_token = str((payload or {}).get("token") or "").strip()
+        if not raw_token or raw_token == TOKEN_KEEP_SENTINEL:
+            raw_token = self._github_token
+        ok, message, info = self.verify_github_token(raw_token)
+        if ok and info.get("login"):
+            self._github_token = raw_token
+            self._github_user = str(info["login"])
+            self._github_auth_mode = "token"
+            self._save_stored_github_auth(raw_token, self._github_user, "token")
+            self.__update_config()
+        return schemas.Response(success=ok, message=message, data=info)
+
+    def _prune_oauth_sessions(self):
+        """清理过期的设备码授权会话。"""
+        now = time.time()
+        expired = [sid for sid, sess in self._oauth_sessions.items() if float(sess.get("expires_at") or 0) <= now]
+        for sid in expired:
+            self._oauth_sessions.pop(sid, None)
+
+    def api_github_oauth_start(
+        self,
+        payload: Dict[str, Any] = Body(default_factory=dict),
+        _: Any = Depends(get_current_admin),
+    ) -> schemas.Response:
+        """发起 GitHub OAuth Device Flow 授权，返回 8 位设备码和验证链接。"""
+        self._prune_oauth_sessions()
+        custom_cid = str((payload or {}).get("client_id") or "").strip()
+        client_id = custom_cid or self._github_oauth_client_id or DEFAULT_GITHUB_OAUTH_CLIENT_ID
+        if not client_id:
+            return schemas.Response(success=False, message="未配置 GitHub OAuth Client ID")
+
+        status, data, _ = self._github_request(
+            "POST",
+            GITHUB_DEVICE_CODE_URL,
+            json_body={"client_id": client_id, "scope": "gist"},
+            headers={"Accept": "application/json"},
+        )
+        if status != 200 or not isinstance(data, dict) or not data.get("device_code"):
+            detail = (
+                data.get("error_description") or data.get("error")
+                if isinstance(data, dict)
+                else ("无法连接 GitHub，请检查网络或系统代理" if status == 0 else f"HTTP {status}")
+            )
+            return schemas.Response(success=False, message=f"发起 GitHub OAuth 授权失败：{detail}")
+
+        session_id = uuid.uuid4().hex
+        expires_in = int(data.get("expires_in") or 900)
+        interval = max(5, int(data.get("interval") or 5))
+        self._oauth_sessions[session_id] = {
+            "device_code": data["device_code"],
+            "client_id": client_id,
+            "interval": interval,
+            "expires_at": time.time() + expires_in,
+        }
+        return schemas.Response(
+            success=True,
+            message="请在 GitHub 输入授权码完成确认",
+            data={
+                "session_id": session_id,
+                "user_code": data.get("user_code"),
+                "verification_uri": data.get("verification_uri") or "https://github.com/login/device",
+                "expires_in": expires_in,
+                "interval": interval,
+            },
+        )
+
+    def api_github_oauth_poll(
+        self,
+        payload: Dict[str, Any] = Body(default_factory=dict),
+        _: Any = Depends(get_current_admin),
+    ) -> schemas.Response:
+        """轮询 GitHub OAuth Device Flow 授权状态，成功后自动保存凭证并同步 Gist。"""
+        self._prune_oauth_sessions()
+        body = payload if isinstance(payload, dict) else {}
+        session_id = str(body.get("session_id") or "").strip()
+        session = self._oauth_sessions.get(session_id)
+        if not session:
+            return schemas.Response(
+                success=False,
+                message="授权会话已过期，请重新发起授权",
+                data={"status": "expired_token"},
+            )
+
+        status, data, _ = self._github_request(
+            "POST",
+            GITHUB_OAUTH_TOKEN_URL,
+            json_body={
+                "client_id": session["client_id"],
+                "device_code": session["device_code"],
+                "grant_type": "urn:ietf:params:oauth:grant-type:device_code",
+            },
+            headers={"Accept": "application/json"},
+        )
+        if status == 0 or not isinstance(data, dict):
+            return schemas.Response(success=True, message="等待网络响应", data={"status": "pending"})
+
+        error = data.get("error")
+        if error == "authorization_pending":
+            return schemas.Response(
+                success=True,
+                message="等待用户在 GitHub 确认授权",
+                data={"status": "pending", "interval": session["interval"]},
+            )
+        if error == "slow_down":
+            session["interval"] = int(data.get("interval") or (session["interval"] + 5))
+            return schemas.Response(
+                success=True,
+                message="降低轮询频率",
+                data={"status": "slow_down", "interval": session["interval"]},
+            )
+        if error:
+            self._oauth_sessions.pop(session_id, None)
+            err_messages = {
+                "expired_token": "设备码已过期，请重新发起授权",
+                "access_denied": "已取消 GitHub 授权",
+                "incorrect_device_code": "设备码无效，请重新发起授权",
+            }
+            return schemas.Response(
+                success=False,
+                message=err_messages.get(error, data.get("error_description") or f"授权失败：{error}"),
+                data={"status": error},
+            )
+
+        access_token = str(data.get("access_token") or "").strip()
+        if not access_token:
+            return schemas.Response(success=True, message="等待授权完成", data={"status": "pending"})
+
+        self._oauth_sessions.pop(session_id, None)
+        ok, verify_msg, user_info = self.verify_github_token(access_token)
+        login = str(user_info.get("login") or "") if ok else ""
+
+        self._github_token = access_token
+        self._github_user = login
+        self._github_auth_mode = "oauth"
+        self._gist_enabled = True
+        if body.get("gist_proxy") is not None:
+            self._gist_proxy = normalize_proxy_prefix(body.get("gist_proxy"))
+        if body.get("gist_filename"):
+            self._gist_filename = normalize_gist_filename(body.get("gist_filename"))
+        if body.get("gist_id") is not None and str(body.get("gist_id") or "").strip():
+            self._gist_id = str(body.get("gist_id")).strip()
+        if "gist_public" in body:
+            self._gist_public = bool(body.get("gist_public"))
+        self._save_stored_github_auth(access_token, login, "oauth")
+        self.__update_config()
+
+        # 授权完成后立即同步一次到 Gist，一步产出可复制的订阅链接
+        sync_ok, sync_msg, gist_data = self.sync_to_gist(force=True, allow_refresh=True)
+        return schemas.Response(
+            success=True,
+            message=f"GitHub OAuth 授权成功（@{login}），{sync_msg}" if login else f"GitHub OAuth 授权成功，{sync_msg}",
+            data={
+                "status": "authorized",
+                "sync_ok": sync_ok,
+                "verify_message": verify_msg,
+                **gist_data,
+            },
+        )
+
+    def api_github_oauth_logout(
+        self,
+        _: Any = Depends(get_current_admin),
+    ) -> schemas.Response:
+        """清除已保存的 GitHub 授权信息。"""
+        self._github_token = ""
+        self._github_user = ""
+        self._save_stored_github_auth("")
+        self.__update_config()
+        return schemas.Response(success=True, message="已解除 GitHub 授权", data=self._build_gist_status_payload())
+
+    # ------------------------------------------------------------------ #
     # ICS
     # ------------------------------------------------------------------ #
 
-    def generate_ics_content(self, calevent: Dict[str, CalendarEvent]) -> str:
+    def generate_ics_content(self, calevent: Dict[str, CalendarEvent], calname: Optional[str] = None) -> str:
         """构建 ICS 日历文本。"""
-        lines = CalendarEvent.ics_header(self._calname)
+        lines = CalendarEvent.ics_header(calname or self._calname)
         for event in calevent.values():
             lines.extend(event.to_ics_lines())
         lines.append("END:VCALENDAR")
@@ -584,11 +1243,12 @@ class SubscribeCal(_PluginBase):
         """是否需要生成日历（洗版订阅的内容通常已播出，跳过）。"""
         return bool(sub) and not sub.best_version
 
-    def full_update(self, cache: bool = False):
+    def full_update(self, cache: bool = False, sync_gist: bool = True):
         """日历全量更新。"""
         if not self._update_lock.acquire(blocking=False):
             logger.info("订阅日历正在刷新，跳过本次请求")
             return
+        updated = False
         try:
             subs = SubscribeOper().list() or []
             keys: List[str] = []
@@ -608,9 +1268,12 @@ class SubscribeCal(_PluginBase):
             for key in set(self.keys) - set(keys):
                 self.del_data(key)
             self.save_keys(keys)
+            updated = True
             logger.info(f"订阅日历数据更新完成，共 {len(keys)} 个订阅")
         finally:
             self._update_lock.release()
+        if updated and sync_gist:
+            self._schedule_gist_sync(force=False)
 
     def update_subscribe(self, sub: Subscribe, cache: bool = True) -> Optional[str]:
         """获取单个订阅的播出信息并生成事件，返回数据 key。"""
@@ -652,7 +1315,10 @@ class SubscribeCal(_PluginBase):
         if not self._is_calendar_subscribe(sub):
             return
         try:
-            self._add_key(self.update_subscribe(sub, cache=False))
+            key = self.update_subscribe(sub, cache=False)
+            self._add_key(key)
+            if key:
+                self._schedule_gist_sync(force=False)
         except Exception as err:
             logger.error(f"{sub.name} ({sub.year}) 日历处理失败：{err}", exc_info=True)
 
@@ -681,6 +1347,7 @@ class SubscribeCal(_PluginBase):
             logger.error(f"订阅 {data.get('subscribe_id')} 日历处理失败：{err}", exc_info=True)
         finally:
             self.prune_keys()
+            self._schedule_gist_sync(force=False)
 
     @eventmanager.register([EventType.SubscribeDeleted, EventType.SubscribeComplete])
     def sub_removed_event(self, event: Event):
@@ -688,6 +1355,7 @@ class SubscribeCal(_PluginBase):
         if not event or not self._enabled:
             return
         self.prune_keys()
+        self._schedule_gist_sync(force=False)
 
     # ------------------------------------------------------------------ #
     # 播出信息获取
@@ -955,16 +1623,20 @@ class SubscribeCal(_PluginBase):
                 continue
         return events
 
-    def get_events(self, keys: Optional[List[str]] = None) -> Dict[str, CalendarEvent]:
-        """获取全部（或指定 key 的）日历事件，没有数据时先刷新一次。"""
-        if not keys:
-            self.full_update(cache=True)
-            keys = self.keys
+    def _collect_stored_events(self, keys: Optional[List[str]] = None) -> Dict[str, CalendarEvent]:
+        """直接从已持久化数据汇总日历事件（不触发全量刷新）。"""
         events: Dict[str, CalendarEvent] = {}
-        for key in keys:
+        for key in (keys or []):
             for event_id, event in self.get_event_data(key=key).items():
                 events[f"{key}{event_id}"] = event
         return events
+
+    def get_events(self, keys: Optional[List[str]] = None) -> Dict[str, CalendarEvent]:
+        """获取全部（或指定 key 的）日历事件，没有数据时先刷新一次。"""
+        if not keys:
+            self.full_update(cache=True, sync_gist=False)
+            keys = self.keys
+        return self._collect_stored_events(keys)
 
     # ------------------------------------------------------------------ #
     # 播出时间推算

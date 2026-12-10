@@ -64,18 +64,48 @@
         </v-window>
       </div>
     </v-main>
+
+    <v-snackbar v-model="snackbar.show" :color="snackbar.color" location="bottom end" timeout="2800">
+      {{ snackbar.text }}
+    </v-snackbar>
   </v-app>
 </template>
 
 <script setup>
-import { ref, watchEffect } from 'vue'
+import { provide, reactive, ref, watchEffect } from 'vue'
 import AppPage from './components/AppPage.vue'
 import Config from './components/Config.vue'
 import Dashboard from './components/Dashboard.vue'
 import Page from './components/Page.vue'
+import {
+  buildGistRawUrl,
+  buildGistSubscribeUrl,
+  DEFAULT_GITHUB_GIST_MIRRORS,
+  normalizeGistFilename,
+  normalizeProxyPrefix,
+} from './utils/actions'
 
 const activeTab = ref('apppage')
 const dark = ref(true)
+
+const snackbar = reactive({
+  show: false,
+  color: 'primary',
+  text: '',
+})
+
+function showToast(text, color) {
+  snackbar.text = text
+  snackbar.color = color
+  snackbar.show = true
+}
+
+provide('moviepilot:toast', {
+  success: msg => showToast(msg, 'success'),
+  info: msg => showToast(msg, 'info'),
+  warning: msg => showToast(msg, 'warning'),
+  error: msg => showToast(msg, 'error'),
+})
 
 watchEffect(() => {
   document.documentElement.setAttribute('data-theme', dark.value ? 'dark' : 'light')
@@ -154,6 +184,34 @@ function inRange(item, start, end) {
   return item.date >= start && item.date <= end
 }
 
+const mockGistState = reactive({
+  enabled: true,
+  auth_mode: 'oauth',
+  authenticated: true,
+  github_user: 'dibin666',
+  gist_id: 'a1b2c3d4e5f60718293a4b5c6d7e8f90',
+  gist_filename: 'calendar.ics',
+  gist_proxy: 'https://edgeone.gh-proxy.org/',
+  gist_public: false,
+  last_sync_at: '2026-12-10 21:30:00',
+  last_error: '',
+  event_count: mockItems.length,
+  default_oauth_client_id: 'Ov23limvKrKEoBPx3Qf3',
+  has_custom_oauth_client_id: false,
+  system_github_proxy: '',
+  mirrors: DEFAULT_GITHUB_GIST_MIRRORS,
+})
+
+function buildMockGistPayload() {
+  const raw_url = buildGistRawUrl(mockGistState.github_user, mockGistState.gist_id, mockGistState.gist_filename)
+  const subscribe_url = buildGistSubscribeUrl(raw_url, mockGistState.gist_proxy)
+  const html_url =
+    mockGistState.github_user && mockGistState.gist_id
+      ? `https://gist.github.com/${mockGistState.github_user}/${mockGistState.gist_id}`
+      : ''
+  return { ...mockGistState, raw_url, subscribe_url, html_url }
+}
+
 const mockApi = {
   defaults: { baseURL: '/api/v1/' },
   get: async (url, options = {}) => {
@@ -169,6 +227,9 @@ const mockApi = {
     if (url.endsWith('/events')) {
       return mockItems.filter(item => inRange(item, params.start, params.end))
     }
+    if (url.endsWith('/gist/status')) {
+      return { success: true, data: buildMockGistPayload() }
+    }
     if (url === 'system/env') {
       return { success: true, data: { APP_DOMAIN: 'https://mp.example.com', API_TOKEN: 'demo-token' } }
     }
@@ -177,7 +238,69 @@ const mockApi = {
     }
     return []
   },
-  post: async () => ({ success: true, message: '已开始刷新日历数据' }),
+  post: async (url, body = {}) => {
+    if (url.endsWith('/github/oauth/start')) {
+      return {
+        success: true,
+        message: '请在 GitHub 输入授权码完成确认',
+        data: {
+          session_id: 'mock-session-1',
+          user_code: 'MP26-CAL8',
+          verification_uri: 'https://github.com/login/device',
+          expires_in: 900,
+          interval: 5,
+        },
+      }
+    }
+    if (url.endsWith('/github/oauth/poll')) {
+      mockGistState.authenticated = true
+      mockGistState.auth_mode = 'oauth'
+      mockGistState.enabled = true
+      mockGistState.github_user = 'dibin666'
+      mockGistState.gist_id = body.gist_id || mockGistState.gist_id || 'a1b2c3d4e5f60718293a4b5c6d7e8f90'
+      if (body.gist_proxy !== undefined) mockGistState.gist_proxy = normalizeProxyPrefix(body.gist_proxy)
+      if (body.gist_filename) mockGistState.gist_filename = normalizeGistFilename(body.gist_filename)
+      mockGistState.last_sync_at = new Date().toLocaleString('sv-SE')
+      return {
+        success: true,
+        message: `GitHub OAuth 授权成功（@dibin666），已同步到 GitHub Gist（共 ${mockItems.length} 条日程）`,
+        data: { status: 'authorized', sync_ok: true, ...buildMockGistPayload() },
+      }
+    }
+    if (url.endsWith('/github/oauth/logout')) {
+      mockGistState.authenticated = false
+      mockGistState.github_user = ''
+      return { success: true, message: '已解除 GitHub 授权', data: buildMockGistPayload() }
+    }
+    if (url.endsWith('/github/token/verify')) {
+      const token = String(body.token || '').trim()
+      if (!token) return { success: false, message: '请先填写 GitHub Token', data: {} }
+      mockGistState.authenticated = true
+      mockGistState.auth_mode = 'token'
+      mockGistState.github_user = 'dibin666'
+      return {
+        success: true,
+        message: '验证成功：@dibin666',
+        data: { login: 'dibin666', scopes: ['gist'], has_gist_scope: true },
+      }
+    }
+    if (url.endsWith('/gist/sync')) {
+      if (body.gist_proxy !== undefined) mockGistState.gist_proxy = normalizeProxyPrefix(body.gist_proxy)
+      if (body.gist_filename) mockGistState.gist_filename = normalizeGistFilename(body.gist_filename)
+      if (body.gist_id !== undefined && String(body.gist_id).trim()) mockGistState.gist_id = String(body.gist_id).trim()
+      if (!mockGistState.gist_id) mockGistState.gist_id = 'a1b2c3d4e5f60718293a4b5c6d7e8f90'
+      if (!mockGistState.github_user) mockGistState.github_user = 'dibin666'
+      mockGistState.authenticated = true
+      mockGistState.last_sync_at = new Date().toLocaleString('sv-SE')
+      mockGistState.last_error = ''
+      return {
+        success: true,
+        message: `已同步到 GitHub Gist（共 ${mockItems.length} 条日程）`,
+        data: buildMockGistPayload(),
+      }
+    }
+    return { success: true, message: '已开始刷新日历数据' }
+  },
 }
 
 const mockConfig = ref({
@@ -189,6 +312,14 @@ const mockConfig = ref({
   calname: '追剧日历',
   cron: '0 */6 * * *',
   dashboard_size: 6,
+  gist_enabled: true,
+  github_auth_mode: 'oauth',
+  github_user: 'dibin666',
+  github_oauth_client_id: '',
+  gist_id: 'a1b2c3d4e5f60718293a4b5c6d7e8f90',
+  gist_filename: 'calendar.ics',
+  gist_proxy: 'https://edgeone.gh-proxy.org/',
+  gist_public: false,
 })
 
 const dashboardConfig = {
@@ -203,6 +334,8 @@ function log(message) {
 
 function onSave(config) {
   console.log('save', config)
+  mockConfig.value = { ...mockConfig.value, ...config }
+  showToast('配置已保存（本地预览）', 'success')
 }
 </script>
 

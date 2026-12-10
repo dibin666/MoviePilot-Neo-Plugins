@@ -2,7 +2,7 @@
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import DayEventsDialog from './cards/DayEventsDialog.vue'
 import EventRow from './cards/EventRow.vue'
-import type { TimeLineItem } from '../types'
+import type { GistStatus, TimeLineItem } from '../types'
 import {
   addDays,
   compareItems,
@@ -19,7 +19,7 @@ import {
   startOfToday,
   toDateKey,
 } from '../utils/calendar'
-import { buildSubscribeUrl, copyText, downloadIcs, loadSystemEnv, useHostToast } from '../utils/actions'
+import { buildSubscribeUrl, copyText, downloadIcs, loadGistStatus, loadSystemEnv, syncGist, useHostToast } from '../utils/actions'
 
 const props = defineProps({
   api: {
@@ -66,6 +66,8 @@ const items = ref<TimeLineItem[]>([])
 const loading = ref(false)
 const loadError = ref('')
 const refreshing = ref(false)
+const gistStatus = ref<GistStatus | null>(null)
+const syncingGist = ref(false)
 
 // 屏幕宽度，窄屏使用列表视图
 const viewportWidth = ref(typeof window !== 'undefined' ? window.innerWidth : 1280)
@@ -260,6 +262,36 @@ async function handleCopyUrl() {
   else toast.error('复制失败，请检查浏览器权限')
 }
 
+async function fetchGistStatus() {
+  gistStatus.value = await loadGistStatus(props.api)
+}
+
+async function handleCopyGistUrl() {
+  const url = gistStatus.value?.subscribe_url
+  if (!url) {
+    toast.warning('尚未生成 GitHub Gist 订阅链接，请先在插件配置中完成授权同步')
+    return
+  }
+  const ok = await copyText(url)
+  if (ok) toast.success('GitHub Gist 订阅链接已复制')
+  else toast.error('复制失败，请检查浏览器权限')
+}
+
+async function handleSyncGist() {
+  if (syncingGist.value) return
+  syncingGist.value = true
+  try {
+    const res = await syncGist(props.api)
+    if (res?.data) gistStatus.value = res.data
+    if (res?.success) toast.success(res.message || '已同步到 GitHub Gist')
+    else toast.error(res?.message || '同步到 GitHub Gist 失败')
+  } catch (error) {
+    toast.error(getErrorMessage(error, '同步到 GitHub Gist 失败'))
+  } finally {
+    syncingGist.value = false
+  }
+}
+
 function handleResize() {
   viewportWidth.value = window.innerWidth
 }
@@ -270,6 +302,7 @@ onMounted(() => {
   window.addEventListener('resize', handleResize, { passive: true })
   void ensureImageSettings(props.api)
   void loadEvents()
+  void fetchGistStatus()
 })
 
 onBeforeUnmount(() => {
@@ -307,9 +340,22 @@ onBeforeUnmount(() => {
           <template #activator="{ props: menuProps }">
             <v-btn icon="mdi-dots-vertical" variant="text" size="small" title="更多操作" v-bind="menuProps" />
           </template>
-          <v-list density="compact" min-width="180">
+          <v-list density="compact" min-width="200">
+            <v-list-item
+              v-if="gistStatus?.subscribe_url"
+              prepend-icon="mdi-github"
+              title="复制 Gist 订阅链接"
+              @click="handleCopyGistUrl"
+            />
+            <v-list-item
+              v-if="gistStatus?.authenticated"
+              prepend-icon="mdi-cloud-upload-outline"
+              :title="syncingGist ? '正在同步到 Gist…' : '同步到 GitHub Gist'"
+              :disabled="syncingGist"
+              @click="handleSyncGist"
+            />
+            <v-list-item prepend-icon="mdi-link-variant" title="复制本地 iCal 订阅链接" @click="handleCopyUrl" />
             <v-list-item prepend-icon="mdi-download" title="下载 ICS 文件" @click="handleDownload" />
-            <v-list-item prepend-icon="mdi-link-variant" title="复制 iCal 订阅链接" @click="handleCopyUrl" />
           </v-list>
         </v-menu>
       </div>
@@ -385,9 +431,22 @@ onBeforeUnmount(() => {
             <template #activator="{ props: menuProps }">
               <v-btn icon="mdi-dots-vertical" variant="text" size="small" title="更多操作" v-bind="menuProps" />
             </template>
-            <v-list density="compact" min-width="180">
+            <v-list density="compact" min-width="200">
+              <v-list-item
+                v-if="gistStatus?.subscribe_url"
+                prepend-icon="mdi-github"
+                title="复制 Gist 订阅链接"
+                @click="handleCopyGistUrl"
+              />
+              <v-list-item
+                v-if="gistStatus?.authenticated"
+                prepend-icon="mdi-cloud-upload-outline"
+                :title="syncingGist ? '正在同步到 Gist…' : '同步到 GitHub Gist'"
+                :disabled="syncingGist"
+                @click="handleSyncGist"
+              />
+              <v-list-item prepend-icon="mdi-link-variant" title="复制本地 iCal 订阅链接" @click="handleCopyUrl" />
               <v-list-item prepend-icon="mdi-download" title="下载 ICS 文件" @click="handleDownload" />
-              <v-list-item prepend-icon="mdi-link-variant" title="复制 iCal 订阅链接" @click="handleCopyUrl" />
             </v-list>
           </v-menu>
         </template>
