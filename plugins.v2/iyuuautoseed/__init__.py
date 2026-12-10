@@ -95,7 +95,7 @@ class IYUUAutoSeed(_PluginBase):
     # 插件图标
     plugin_icon = "https://raw.githubusercontent.com/dibin666/MoviePilot-Neo-Plugins/main/icons/IYUU.png"
     # 插件版本
-    plugin_version = "3.0.0"
+    plugin_version = "3.0.1"
     # 插件作者
     plugin_author = "dibin666,jxxghp,CKun"
     # 作者主页
@@ -871,7 +871,7 @@ class IYUUAutoSeed(_PluginBase):
         ]
 
     def get_service(self) -> List[Dict[str, Any]]:
-        """注册插件定时辅种公共服务。"""
+        """注册插件定时辅种公共服务（kwargs 仅传 APScheduler 触发器参数，方法入参走 func_kwargs）。"""
         if not self._is_scheduled_ready():
             return []
         try:
@@ -884,7 +884,8 @@ class IYUUAutoSeed(_PluginBase):
             "name": "IYUU自动辅种服务",
             "trigger": trigger,
             "func": self.auto_seed,
-            "kwargs": {"trigger": "cron"},
+            "kwargs": {},
+            "func_kwargs": {"trigger": "cron"},
         }]
 
     def get_form(self) -> Tuple[Optional[List[dict]], Dict[str, Any]]:
@@ -2551,12 +2552,20 @@ class IYUUAutoSeed(_PluginBase):
     # 辅种核心执行流程
     # ------------------------------------------------------------------ #
 
-    def auto_seed(self, trigger: str = "cron"):
+    def auto_seed(self, trigger: str = "cron", progress_callback: Optional[Any] = None):
         """
         开始执行一轮 IYUU 自动辅种任务。
 
         :param trigger: 触发来源（cron / manual / onlyonce）
+        :param progress_callback: MoviePilot NEO 定时任务可选进度回调
         """
+        def _report_progress(value: float, text: str) -> None:
+            if callable(progress_callback):
+                try:
+                    progress_callback(value=value, text=text)
+                except Exception:
+                    pass
+
         if not self._run_lock.acquire(blocking=False):
             logger.info("已有辅种任务正在运行，本次触发已跳过")
             return
@@ -2599,6 +2608,7 @@ class IYUUAutoSeed(_PluginBase):
             )
 
             logger.info("开始辅种任务 ...")
+            _report_progress(5, "初始化 IYUU 站点清单…")
             # 站点清单每次任务重拉，IYUU 更新站点地址后无需重载插件
             self.iyuu_helper.reset_sites()
             # 只上报本机已配置的站点，未维护的站点即便上报也取不到种
@@ -2676,6 +2686,7 @@ class IYUUAutoSeed(_PluginBase):
                     current_downloader=downloader,
                     target_downloader=target_dl_name,
                 )
+                _report_progress(15, f"扫描下载器 {downloader}…")
                 logger.info(f"开始扫描下载器 {downloader} ...")
 
                 # 获取下载器中已完成的种子
@@ -2819,6 +2830,7 @@ class IYUUAutoSeed(_PluginBase):
             result = self.__build_result_message()
             if result:
                 self.post_message(mtype=NotificationType.SiteMessage, title=result[0], text=result[1])
+            _report_progress(100, f"辅种完成：成功 {self.success}，失败 {self.fail}，已存在 {self.exist}")
             logger.info("辅种任务执行完成")
         except Exception as exc:
             run_error = f"{type(exc).__name__}: {exc}"

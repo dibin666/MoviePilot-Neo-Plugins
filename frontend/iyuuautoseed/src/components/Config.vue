@@ -53,7 +53,7 @@ type PluginConfig = typeof defaultConfig
 
 const config = reactive<PluginConfig>({ ...defaultConfig })
 
-const activeTab = ref<'basic' | 'scope' | 'strategy'>('basic')
+const activeTab = ref<'basic' | 'advanced'>('basic')
 const form = ref<{ validate: () => Promise<{ valid: boolean }> } | null>(null)
 const saving = ref(false)
 const showToken = ref(false)
@@ -84,11 +84,11 @@ const DASHBOARD_SIZES = [
 ]
 
 const BASIC_SWITCHES: { key: 'enabled' | 'notify' | 'sidebar_nav' | 'onlyonce' | 'clearcache'; title: string; subtitle: string }[] = [
-  { key: 'enabled', title: '启用插件', subtitle: '开启后按周期执行辅种，并开放侧栏与仪表盘入口' },
-  { key: 'notify', title: '发送任务结果通知', subtitle: '辅种有成功、失败、预检异常或中止时推送通知' },
-  { key: 'sidebar_nav', title: '侧栏工作台入口', subtitle: '在主界面侧栏「整理」分组显示「IYUU辅种」页面' },
-  { key: 'onlyonce', title: '立即运行一次', subtitle: '保存配置后立即在后台启动一轮辅种任务' },
-  { key: 'clearcache', title: '清空缓存后运行', subtitle: '保存时清理已成功/失败/失效缓存，全量重新辅种' },
+  { key: 'enabled', title: '启用插件', subtitle: '按周期自动辅种，并启用侧栏与仪表盘入口' },
+  { key: 'notify', title: '发送结果通知', subtitle: '有成功、失败、预检异常或中止时发送消息' },
+  { key: 'sidebar_nav', title: '侧栏独立入口', subtitle: '在主界面侧栏「整理」分组显示「IYUU辅种」' },
+  { key: 'onlyonce', title: '立即运行一次', subtitle: '保存配置后立即在后台启动一轮辅种' },
+  { key: 'clearcache', title: '清空缓存后运行', subtitle: '保存时清空成功/失败/失效缓存并重新辅种' },
 ]
 
 const splitConflict = computed(
@@ -104,11 +104,11 @@ const rules = {
     const text = String(value ?? '').trim()
     if (!text) return true
     const num = Number(text)
-    return (!Number.isNaN(num) && num >= 0) || '请输入大于等于 0 的数字（GB）'
+    return (!Number.isNaN(num) && num >= 0) || '请输入大于等于 0 的数字'
   },
   maxRecords: (value: unknown) => {
     const num = Number(value)
-    return (Number.isInteger(num) && num >= 50 && num <= 2000) || '请输入 50-2000 之间的整数'
+    return (Number.isInteger(num) && num >= 50 && num <= 2000) || '请输入 50-2000 的整数'
   },
 }
 
@@ -186,7 +186,7 @@ async function handleTestToken() {
     if (res.success) toast.success(tokenTestResult.message)
     else toast.error(tokenTestResult.message)
   } catch (err) {
-    const msg = getErrorMessage(err, '测试 IYUU 连通性失败')
+    const msg = getErrorMessage(err, '测试失败')
     tokenTestResult.status = 'err'
     tokenTestResult.message = msg
     toast.error(msg)
@@ -207,8 +207,8 @@ async function handleSave() {
   const validation = await form.value?.validate()
   if (validation && !validation.valid) return
   if (splitConflict.value) {
-    toast.warning('主辅分离目标下载器不能同时在源下载器列表中，请先调整')
-    activeTab.value = 'scope'
+    toast.warning('主辅分离目标下载器不能同时位于源下载器列表中')
+    activeTab.value = 'basic'
     return
   }
   saving.value = true
@@ -226,27 +226,25 @@ watch(
 )
 
 onMounted(() => {
-  emit('layout', { maxWidth: '50rem' })
+  emit('layout', { maxWidth: '48rem' })
   void loadOptions()
 })
 </script>
 
 <template>
   <div class="iy-config">
-    <!-- 顶部标题栏（右侧留白避开宿主关闭按钮） -->
     <div class="iy-config__header">
       <div class="iy-config__lead">
         <span class="iy-config__badge">
           <v-icon icon="mdi-seed-outline" size="18" />
         </span>
-        <div class="iy-config__heading">
+        <div>
           <div class="iy-config__title">IYUU自动辅种</div>
-          <div class="iy-config__subtitle">配置 IYUU 令牌、下载器、站点范围与校验注入策略</div>
+          <div class="iy-config__subtitle">配置令牌、下载器、辅种站点与校验策略</div>
         </div>
       </div>
     </div>
 
-    <!-- NEO 分段页签 -->
     <div class="iy-config__tabs-bar">
       <div class="iy-segmented" role="tablist">
         <button
@@ -255,37 +253,24 @@ onMounted(() => {
           :class="{ 'is-active': activeTab === 'basic' }"
           @click="activeTab = 'basic'"
         >
-          <v-icon icon="mdi-cog-outline" size="15" class="iy-segmented__icon" />
-          <span>基础与调度</span>
+          <span>基础配置</span>
+          <span v-if="splitConflict" class="iy-tab-dot" />
         </button>
         <button
           type="button"
           class="iy-segmented__btn"
-          :class="{ 'is-active': activeTab === 'scope' }"
-          @click="activeTab = 'scope'"
+          :class="{ 'is-active': activeTab === 'advanced' }"
+          @click="activeTab = 'advanced'"
         >
-          <v-icon icon="mdi-server-outline" size="15" class="iy-segmented__icon" />
-          <span>下载器与站点</span>
-          <span v-if="splitConflict" class="iy-tab-dot iy-tab-dot--err" />
-        </button>
-        <button
-          type="button"
-          class="iy-segmented__btn"
-          :class="{ 'is-active': activeTab === 'strategy' }"
-          @click="activeTab = 'strategy'"
-        >
-          <v-icon icon="mdi-tune-variant" size="15" class="iy-segmented__icon" />
-          <span>标签与校验策略</span>
+          <span>筛选与策略</span>
         </button>
       </div>
     </div>
 
-    <!-- 表单主体 -->
     <v-form ref="form" class="iy-config__body" @submit.prevent="handleSave">
-      <!-- Tab 1: 基础与调度 -->
+      <!-- Tab 1: 基础配置 -->
       <div v-show="activeTab === 'basic'">
         <div class="iy-config__section">
-          <div class="iy-config__section-label">运行开关</div>
           <div class="iy-list-group">
             <div v-for="item in BASIC_SWITCHES" :key="item.key" class="iy-list-row">
               <div class="iy-list-row__meta">
@@ -301,62 +286,28 @@ onMounted(() => {
 
         <div class="iy-config__section iy-config__section--divided">
           <div class="iy-section-head">
-            <div class="iy-config__section-label iy-config__section-label--inline">IYUU 令牌与连通测试</div>
-            <v-btn
-              size="x-small"
-              variant="tonal"
-              color="primary"
-              prepend-icon="mdi-web-check"
-              :loading="testingToken"
-              @click="handleTestToken"
-            >
-              测试连通与站点映射
+            <div class="iy-config__section-label iy-config__section-label--inline">IYUU 令牌与执行周期</div>
+            <v-btn size="x-small" variant="text" color="primary" :loading="testingToken" @click="handleTestToken">
+              测试连通
             </v-btn>
           </div>
-          <v-text-field
-            v-model="config.token"
-            label="IYUU Token"
-            placeholder="填入 IYUUPlus / 爱语飞飞 Token"
-            :type="showToken ? 'text' : 'password'"
-            :append-inner-icon="showToken ? 'mdi-eye-off-outline' : 'mdi-eye-outline'"
-            variant="outlined"
-            density="comfortable"
-            hide-details="auto"
-            @click:append-inner="showToken = !showToken"
-          />
-          <div
-            v-if="tokenTestResult.message"
-            class="iy-inline-note"
-            :class="tokenTestResult.status === 'ok' ? 'iy-inline-note--ok' : 'iy-inline-note--error'"
-          >
-            <v-icon
-              :icon="tokenTestResult.status === 'ok' ? 'mdi-check-circle-outline' : 'mdi-alert-circle-outline'"
-              size="16"
-              class="iy-inline-note__icon"
-            />
-            <span>{{ tokenTestResult.message }}</span>
-          </div>
-        </div>
-
-        <div class="iy-config__section iy-config__section--divided">
-          <div class="iy-config__section-label">执行周期与展示设置</div>
           <div class="iy-config__grid">
             <v-text-field
-              v-model="config.cron"
-              label="执行周期（5 段 Cron）"
-              placeholder="0 */6 * * *"
-              hint="留空则仅手动触发；例：0 */6 * * * 表示每 6 小时"
-              persistent-hint
-              :rules="[rules.cron]"
+              v-model="config.token"
+              label="IYUU Token"
+              placeholder="填入 IYUUPlus / 爱语飞飞 Token"
+              :type="showToken ? 'text' : 'password'"
+              :append-inner-icon="showToken ? 'mdi-eye-off-outline' : 'mdi-eye-outline'"
               variant="outlined"
               density="comfortable"
+              hide-details="auto"
+              @click:append-inner="showToken = !showToken"
             />
-            <v-select
-              v-model="config.dashboard_size"
-              label="仪表盘默认宽度"
-              :items="DASHBOARD_SIZES"
-              item-title="title"
-              item-value="value"
+            <v-text-field
+              v-model="config.cron"
+              label="执行周期（Cron）"
+              placeholder="0 */6 * * *"
+              :rules="[rules.cron]"
               variant="outlined"
               density="comfortable"
               hide-details="auto"
@@ -375,17 +326,26 @@ onMounted(() => {
               {{ preset.label }}
             </button>
           </div>
+          <div
+            v-if="tokenTestResult.message"
+            class="iy-inline-note"
+            :class="tokenTestResult.status === 'ok' ? 'iy-inline-note--ok' : 'iy-inline-note--error'"
+          >
+            <v-icon
+              :icon="tokenTestResult.status === 'ok' ? 'mdi-check-circle-outline' : 'mdi-alert-circle-outline'"
+              size="15"
+              class="iy-inline-note__icon"
+            />
+            <span>{{ tokenTestResult.message }}</span>
+          </div>
         </div>
-      </div>
 
-      <!-- Tab 2: 下载器与站点 -->
-      <div v-show="activeTab === 'scope'">
-        <div class="iy-config__section">
-          <div class="iy-config__section-label">下载器选择</div>
+        <div class="iy-config__section iy-config__section--divided">
+          <div class="iy-config__section-label">下载器与站点</div>
           <div class="iy-config__grid">
             <v-select
               v-model="config.downloaders"
-              label="源下载器（扫描已完成种子）"
+              label="源下载器"
               :items="downloaderOptions"
               item-title="title"
               item-value="value"
@@ -401,7 +361,7 @@ onMounted(() => {
               <template #item="{ item, props: itemProps }">
                 <v-list-item v-bind="itemProps">
                   <template #append>
-                    <span class="iy-opt-badge" :class="item.raw.active ? 'is-ok' : 'is-err'">
+                    <span class="iy-opt-state" :class="item.raw.active ? 'is-ok' : 'is-err'">
                       {{ downloaderTypeLabel(item.raw.type) }} · {{ item.raw.active ? '在线' : '离线' }}
                     </span>
                   </template>
@@ -419,13 +379,12 @@ onMounted(() => {
               clearable
               variant="outlined"
               density="comfortable"
-              hint="留空则直接注入回原下载器"
-              persistent-hint
+              hide-details="auto"
             >
               <template #item="{ item, props: itemProps }">
                 <v-list-item v-bind="itemProps">
                   <template #append>
-                    <span class="iy-opt-badge" :class="item.raw.active ? 'is-ok' : 'is-err'">
+                    <span class="iy-opt-state" :class="item.raw.active ? 'is-ok' : 'is-err'">
                       {{ downloaderTypeLabel(item.raw.type) }} · {{ item.raw.active ? '在线' : '离线' }}
                     </span>
                   </template>
@@ -435,23 +394,13 @@ onMounted(() => {
           </div>
 
           <div v-if="splitConflict" class="iy-inline-note iy-inline-note--error">
-            <v-icon icon="mdi-alert-outline" size="16" class="iy-inline-note__icon" />
-            <span>
-              主辅分离下载器「{{ config.auto_downloader }}」同时出现在源下载器列表中，会导致重复扫描与重复做种，请将其从源下载器中移除。
-            </span>
+            <v-icon icon="mdi-alert-outline" size="15" class="iy-inline-note__icon" />
+            <span>主辅分离目标「{{ config.auto_downloader }}」不能同时加入源下载器，否则会重复辅种。</span>
           </div>
-          <div v-else-if="config.auto_downloader" class="iy-inline-note">
-            <v-icon icon="mdi-swap-horizontal" size="16" class="iy-inline-note__icon" />
-            <span>
-              已启用主辅分离：所有源下载器命中的辅种将统一注入至「{{ config.auto_downloader }}」。
-            </span>
-          </div>
-        </div>
 
-        <div class="iy-config__section iy-config__section--divided">
-          <div class="iy-section-head">
+          <div class="iy-section-head mt-4">
             <div class="iy-config__section-label iy-config__section-label--inline">
-              辅种站点范围（已选 {{ config.sites.length }}/{{ siteOptions.length }}，留空表示全部站点）
+              辅种站点（留空表示全部）
             </div>
             <div class="iy-inline-actions">
               <v-btn size="x-small" variant="text" @click="selectAllSites">全选</v-btn>
@@ -460,7 +409,6 @@ onMounted(() => {
           </div>
           <v-autocomplete
             v-model="config.sites"
-            label="选择参与辅种的站点"
             placeholder="留空默认参与全部已配置站点"
             :items="siteOptions"
             item-title="title"
@@ -475,14 +423,17 @@ onMounted(() => {
             hide-details="auto"
           />
         </div>
+      </div>
 
-        <div class="iy-config__section iy-config__section--divided">
-          <div class="iy-config__section-label">种子过滤与排除规则</div>
+      <!-- Tab 2: 筛选与策略 -->
+      <div v-show="activeTab === 'advanced'">
+        <div class="iy-config__section">
+          <div class="iy-config__section-label">排除与标签设置</div>
           <div class="iy-config__grid">
             <v-text-field
               v-model="config.size"
               label="辅种体积大于（GB）"
-              placeholder="留空不限制体积"
+              placeholder="留空不限制"
               :rules="[rules.size]"
               variant="outlined"
               density="comfortable"
@@ -491,7 +442,23 @@ onMounted(() => {
             <v-text-field
               v-model="config.nolabels"
               label="不辅种标签"
-              placeholder="多个标签使用英文逗号 , 分隔"
+              placeholder="英文逗号分隔"
+              variant="outlined"
+              density="comfortable"
+              hide-details="auto"
+            />
+            <v-text-field
+              v-model="config.labelsafterseed"
+              label="辅种后增加标签"
+              placeholder="已整理,辅种"
+              variant="outlined"
+              density="comfortable"
+              hide-details="auto"
+            />
+            <v-text-field
+              v-model="config.categoryafterseed"
+              label="辅种后增加分类"
+              placeholder="留空则不指定"
               variant="outlined"
               density="comfortable"
               hide-details="auto"
@@ -501,40 +468,13 @@ onMounted(() => {
             v-model="config.nopaths"
             class="mt-3"
             label="不辅种数据文件目录"
-            placeholder="每一行填写一个需要跳过的下载器保存目录前缀"
-            rows="3"
+            placeholder="每一行一个目录前缀"
+            rows="2"
             auto-grow
             variant="outlined"
             density="comfortable"
             hide-details="auto"
           />
-        </div>
-      </div>
-
-      <!-- Tab 3: 标签与校验策略 -->
-      <div v-show="activeTab === 'strategy'">
-        <div class="iy-config__section">
-          <div class="iy-config__section-label">注入后标签与分类</div>
-          <div class="iy-config__grid">
-            <v-text-field
-              v-model="config.labelsafterseed"
-              label="辅种后增加标签"
-              placeholder="已整理,辅种"
-              hint="多个标签用英文逗号分隔，默认：已整理,辅种"
-              persistent-hint
-              variant="outlined"
-              density="comfortable"
-            />
-            <v-text-field
-              v-model="config.categoryafterseed"
-              label="辅种后增加分类"
-              placeholder="留空则不指定默认分类"
-              hint="开启「分类复用」时优先复用原种分类，原种无分类时回退此值"
-              persistent-hint
-              variant="outlined"
-              density="comfortable"
-            />
-          </div>
         </div>
 
         <div class="iy-config__section iy-config__section--divided">
@@ -542,99 +482,87 @@ onMounted(() => {
           <div class="iy-list-group">
             <div class="iy-list-row">
               <div class="iy-list-row__meta">
-                <div class="iy-list-row__title">将站点名添加到标签中</div>
-                <div class="iy-list-row__desc">辅种注入成功后自动将目标站点名写入种子标签，便于按站筛选</div>
+                <div class="iy-list-row__title">将站点名添加到标签</div>
+                <div class="iy-list-row__desc">注入成功后自动附加目标站点名标签</div>
               </div>
               <div class="iy-list-row__control">
                 <v-switch v-model="config.addhosttotag" color="primary" density="compact" hide-details inset />
               </div>
             </div>
-
             <div class="iy-list-row">
               <div class="iy-list-row__meta">
-                <div class="iy-list-row__title">沿用原种保存路径（仅 qBittorrent）</div>
-                <div class="iy-list-row__desc">关闭 qB 自动种子管理(ATM)确保辅种落在原种目录，避免文件丢失（推荐开启）</div>
+                <div class="iy-list-row__title">沿用原种保存路径（仅 qB）</div>
+                <div class="iy-list-row__desc">关闭 qB 自动种子管理确保落到原种目录（推荐）</div>
               </div>
               <div class="iy-list-row__control">
                 <v-switch v-model="config.reuse_save_path" color="primary" density="compact" hide-details inset />
               </div>
             </div>
-
             <div class="iy-list-row">
               <div class="iy-list-row__meta">
-                <div class="iy-list-row__title">分类复用（仅 qBittorrent）</div>
-                <div class="iy-list-row__desc">自动继承原种子的分类，原种无分类时使用上方默认辅种分类</div>
+                <div class="iy-list-row__title">分类复用（仅 qB）</div>
+                <div class="iy-list-row__desc">优先继承原种分类，原种无分类时使用上方默认分类</div>
               </div>
               <div class="iy-list-row__control">
                 <v-switch v-model="config.auto_category" color="primary" density="compact" hide-details inset />
               </div>
             </div>
-
             <div class="iy-list-row">
               <div class="iy-list-row__meta">
-                <div class="iy-list-row__title">跳过校验（仅 qBittorrent）</div>
-                <div class="iy-list-row__desc">直接按已完成标记添加；qB 5.3+ 下若停在未校验会自动补发一次校验</div>
+                <div class="iy-list-row__title">跳过校验（仅 qB）</div>
+                <div class="iy-list-row__desc">跳过校验有文件不匹配导致反复下载的风险，请谨慎开启</div>
               </div>
               <div class="iy-list-row__control">
                 <v-switch v-model="config.skipverify" color="warning" density="compact" hide-details inset />
               </div>
             </div>
-
             <div class="iy-list-row">
               <div class="iy-list-row__meta">
                 <div class="iy-list-row__title">跳过校验后自动开始</div>
-                <div class="iy-list-row__desc">仅开启「跳过校验」时生效；如文件不一致可能产生误下载，请谨慎启用</div>
+                <div class="iy-list-row__desc">仅开启「跳过校验」时生效</div>
               </div>
               <div class="iy-list-row__control">
-                <v-switch
-                  v-model="config.auto_start"
-                  :disabled="!config.skipverify"
-                  color="warning"
-                  density="compact"
-                  hide-details
-                  inset
-                />
+                <v-switch v-model="config.auto_start" :disabled="!config.skipverify" color="warning" density="compact" hide-details inset />
               </div>
             </div>
-          </div>
-
-          <div v-if="config.skipverify" class="iy-inline-note iy-inline-note--warn">
-            <v-icon icon="mdi-alert-outline" size="16" class="iy-inline-note__icon" />
-            <span>
-              风险提示：开启跳过校验且目录/文件名存在差异时，可能导致重新下载消耗上传量或触发站点异常，建议先关闭自动开始人工抽检。
-            </span>
           </div>
         </div>
 
         <div class="iy-config__section iy-config__section--divided">
-          <div class="iy-config__section-label">工作台明细保留策略</div>
+          <div class="iy-config__section-label">界面设置</div>
           <div class="iy-config__grid">
+            <v-select
+              v-model="config.dashboard_size"
+              label="仪表盘默认宽度"
+              :items="DASHBOARD_SIZES"
+              item-title="title"
+              item-value="value"
+              variant="outlined"
+              density="comfortable"
+              hide-details="auto"
+            />
             <v-text-field
               v-model.number="config.max_records"
               type="number"
               label="最近辅种明细保留条数"
-              hint="范围 50 - 2000，默认 500 条"
-              persistent-hint
               :rules="[rules.maxRecords]"
               variant="outlined"
               density="comfortable"
+              hide-details="auto"
             />
           </div>
         </div>
       </div>
     </v-form>
 
-    <!-- 底部操作栏 -->
     <div class="iy-config__footer">
-      <div class="iy-config__footer-left">
-        <v-btn size="small" variant="outlined" prepend-icon="mdi-view-list-outline" @click="emit('switch')">
-          查看辅种详情
-        </v-btn>
-      </div>
+      <v-btn size="small" variant="outlined" prepend-icon="mdi-view-list-outline" @click="emit('switch')">
+        查看详情
+      </v-btn>
       <div class="iy-config__footer-right">
         <v-btn size="small" variant="text" @click="emit('close')">取消</v-btn>
         <v-btn size="small" color="primary" variant="flat" class="px-4" :loading="saving" @click="handleSave">
-          保存配置
+          保存
         </v-btn>
       </div>
     </div>
@@ -659,7 +587,6 @@ onMounted(() => {
   display: flex;
   align-items: center;
   gap: 10px;
-  min-inline-size: 0;
 }
 
 .iy-config__badge {
@@ -674,12 +601,7 @@ onMounted(() => {
   color: rgb(var(--v-theme-primary));
 }
 
-.iy-config__heading {
-  min-inline-size: 0;
-}
-
 .iy-config__title {
-  color: rgb(var(--v-theme-on-surface));
   font-size: 16px;
   font-weight: 600;
   line-height: 1.3;
@@ -687,16 +609,12 @@ onMounted(() => {
 
 .iy-config__subtitle {
   margin-block-start: 1px;
-  color: rgba(var(--v-theme-on-surface), 0.58);
+  color: rgba(var(--v-theme-on-surface), 0.56);
   font-size: 12px;
-  line-height: 1.35;
 }
 
 .iy-config__tabs-bar {
-  display: flex;
-  align-items: center;
   padding: 12px 24px 0;
-  overflow-x: auto;
 }
 
 .iy-segmented {
@@ -712,23 +630,17 @@ onMounted(() => {
 .iy-segmented__btn {
   display: inline-flex;
   align-items: center;
-  justify-content: center;
   gap: 6px;
   block-size: 28px;
-  padding-inline: 12px;
+  padding-inline: 14px;
   border: 1px solid transparent;
   border-radius: 6px;
   background: transparent;
-  color: rgba(var(--v-theme-on-surface), 0.66);
+  color: rgba(var(--v-theme-on-surface), 0.65);
   font-size: 12.5px;
   font-weight: 500;
-  white-space: nowrap;
   cursor: pointer;
-  transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease;
-}
-
-.iy-segmented__btn:hover:not(.is-active) {
-  color: rgba(var(--v-theme-on-surface), 0.92);
+  transition: all 140ms ease;
 }
 
 .iy-segmented__btn.is-active {
@@ -739,18 +651,10 @@ onMounted(() => {
   font-weight: 600;
 }
 
-.iy-segmented__btn.is-active .iy-segmented__icon {
-  color: rgb(var(--v-theme-primary));
-}
-
 .iy-tab-dot {
-  display: inline-block;
-  block-size: 6px;
   inline-size: 6px;
+  block-size: 6px;
   border-radius: 999px;
-}
-
-.iy-tab-dot--err {
   background-color: rgb(var(--v-theme-error));
 }
 
@@ -769,10 +673,9 @@ onMounted(() => {
 
 .iy-config__section-label {
   margin-block-end: 10px;
-  color: rgba(var(--v-theme-on-surface), 0.66);
+  color: rgba(var(--v-theme-on-surface), 0.64);
   font-size: 12.5px;
   font-weight: 600;
-  line-height: 1.3;
 }
 
 .iy-config__section-label--inline {
@@ -781,7 +684,6 @@ onMounted(() => {
 
 .iy-section-head {
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
@@ -790,7 +692,6 @@ onMounted(() => {
 
 .iy-inline-actions {
   display: inline-flex;
-  align-items: center;
   gap: 4px;
 }
 
@@ -811,8 +712,8 @@ onMounted(() => {
   align-items: center;
   justify-content: space-between;
   gap: 14px;
-  min-block-size: 46px;
-  padding: 9px 14px;
+  min-block-size: 44px;
+  padding: 8px 14px;
 }
 
 .iy-list-row + .iy-list-row {
@@ -825,23 +726,18 @@ onMounted(() => {
 }
 
 .iy-list-row__title {
-  color: rgba(var(--v-theme-on-surface), 0.92);
   font-size: 13px;
   font-weight: 500;
-  line-height: 1.38;
 }
 
 .iy-list-row__desc {
   margin-block-start: 1px;
-  color: rgba(var(--v-theme-on-surface), 0.56);
+  color: rgba(var(--v-theme-on-surface), 0.54);
   font-size: 12px;
-  line-height: 1.4;
 }
 
 .iy-list-row__control {
-  display: flex;
   flex: 0 0 auto;
-  align-items: center;
 }
 
 .iy-preset-row {
@@ -853,61 +749,48 @@ onMounted(() => {
 }
 
 .iy-preset-label {
-  color: rgba(var(--v-theme-on-surface), 0.54);
+  color: rgba(var(--v-theme-on-surface), 0.52);
   font-size: 12px;
 }
 
 .iy-preset-chip {
-  padding: 3px 9px;
+  padding: 2px 9px;
   border: 1px solid var(--mp-border-subtle, rgba(var(--v-theme-on-surface), 0.1));
   border-radius: 6px;
   background: transparent;
   color: rgba(var(--v-theme-on-surface), 0.72);
   font-size: 11.5px;
   cursor: pointer;
-  transition: all 140ms ease;
-}
-
-.iy-preset-chip:hover {
-  border-color: rgba(var(--v-theme-primary), 0.45);
-  color: rgb(var(--v-theme-primary));
 }
 
 .iy-preset-chip.is-active {
-  border-color: rgba(var(--v-theme-primary), 0.5);
+  border-color: rgba(var(--v-theme-primary), 0.45);
   background-color: rgba(var(--v-theme-primary), 0.12);
   color: rgb(var(--v-theme-primary));
   font-weight: 600;
 }
 
-.iy-opt-badge {
-  padding: 2px 7px;
-  border-radius: 5px;
-  font-size: 11px;
-  font-weight: 500;
+.iy-opt-state {
+  font-size: 11.5px;
 }
 
-.iy-opt-badge.is-ok {
-  background-color: rgba(var(--v-theme-success), 0.12);
+.iy-opt-state.is-ok {
   color: rgb(var(--v-theme-success));
 }
 
-.iy-opt-badge.is-err {
-  background-color: rgba(var(--v-theme-error), 0.12);
+.iy-opt-state.is-err {
   color: rgb(var(--v-theme-error));
 }
 
 .iy-inline-note {
   display: flex;
   align-items: flex-start;
-  gap: 8px;
+  gap: 7px;
   margin-block-start: 10px;
-  padding: 9px 12px;
+  padding: 8px 11px;
   border-radius: 8px;
-  background-color: rgba(var(--v-theme-info), 0.1);
-  color: rgba(var(--v-theme-on-surface), 0.84);
-  font-size: 12.5px;
-  line-height: 1.48;
+  font-size: 12px;
+  line-height: 1.45;
 }
 
 .iy-inline-note--ok {
@@ -916,14 +799,6 @@ onMounted(() => {
 
 .iy-inline-note--ok .iy-inline-note__icon {
   color: rgb(var(--v-theme-success));
-}
-
-.iy-inline-note--warn {
-  background-color: rgba(var(--v-theme-warning), 0.12);
-}
-
-.iy-inline-note--warn .iy-inline-note__icon {
-  color: rgb(var(--v-theme-warning));
 }
 
 .iy-inline-note--error {
@@ -937,12 +812,10 @@ onMounted(() => {
 .iy-inline-note__icon {
   flex-shrink: 0;
   margin-block-start: 1px;
-  color: rgb(var(--v-theme-info));
 }
 
 .iy-config__footer {
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
@@ -950,10 +823,8 @@ onMounted(() => {
   border-block-start: 1px solid var(--mp-hairline, rgba(var(--v-theme-on-surface), 0.08));
 }
 
-.iy-config__footer-left,
 .iy-config__footer-right {
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
   gap: 6px;
 }

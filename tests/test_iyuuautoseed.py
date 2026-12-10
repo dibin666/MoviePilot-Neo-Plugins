@@ -405,7 +405,7 @@ def test_multi_plugin_market_discovery_and_version_precedence(monkeypatch):
     ids = {p.id for p in discovered}
     assert ids == {"SubscribeCal", "IYUUAutoSeed"}
 
-    # 验证 3.0.0 严格高于上游 2.36，同时配置上游仓与本仓时 NEO 优先选中本仓增强版
+    # 验证 3.0.1 严格高于上游 2.36，同时配置上游仓与本仓时 NEO 优先选中本仓增强版
     assert StringUtils.compare_version(manifest["IYUUAutoSeed"]["version"], ">", "2.36") is True
     upstream_iyuu = pm._process_plugin_info(
         "IYUUAutoSeed",
@@ -417,7 +417,7 @@ def test_multi_plugin_market_discovery_and_version_precedence(monkeypatch):
     )
     merged = pm.process_plugins_list(discovered + [upstream_iyuu], [])
     chosen = next(p for p in merged if p.id == "IYUUAutoSeed")
-    assert chosen.plugin_version == "3.0.0"
+    assert chosen.plugin_version == "3.0.1"
     assert chosen.repo_url == repo_url
 
 
@@ -447,4 +447,73 @@ def test_site_unhold_and_records_clear_apis(plugin):
     assert plugin.api_records()["data"]["total"] == 1
     assert plugin.api_clear_records({"scope": "all"})["data"]["removed"] == 1
     assert plugin.api_records()["data"]["total"] == 0
+
+
+def test_real_neo_scheduler_and_api_registration(plugin, monkeypatch):
+    """通过 MoviePilot NEO 真实 Scheduler 与 FastAPI 路由注册流程校验零启动报错。"""
+    from apscheduler.schedulers.background import BackgroundScheduler
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    from app.core.plugin import PluginManager
+    from app.testing.bootstrap import ensure_optional_stub
+
+    ensure_optional_stub("pillow_avif")
+    from app.scheduler import Scheduler
+
+    pm = PluginManager()
+    prev_running = dict(pm._running_plugins)
+    prev_plugins = dict(pm._plugins)
+    pm._running_plugins["IYUUAutoSeed"] = plugin
+    pm._plugins["IYUUAutoSeed"] = IYUUAutoSeed
+
+    sched = Scheduler()
+    prev_sched = sched._scheduler
+    prev_jobs = dict(sched._jobs)
+    test_apsched = BackgroundScheduler()
+    test_apsched.start()
+    sched._scheduler = test_apsched
+
+    messages = []
+    monkeypatch.setattr("app.scheduler.SchedulerChain", lambda: SimpleNamespace(
+        messagehelper=SimpleNamespace(put=lambda **kw: messages.append(kw))
+    ))
+
+    try:
+        # 1. 真实 Scheduler.update_plugin_job 不能触发“服务注册失败”
+        sched.update_plugin_job("IYUUAutoSeed")
+        assert messages == [], f"服务注册产生告警消息：{messages}"
+        registered_ids = {j.id for j in test_apsched.get_jobs()}
+        assert "IYUUAutoSeed_IYUUAutoSeed" in registered_ids
+        assert sched._jobs["IYUUAutoSeed_IYUUAutoSeed"]["kwargs"] == {"trigger": "cron"}
+
+        # 2. 校验 NEO 侧栏、联邦远端与仪表盘发现
+        navs = pm.get_plugin_sidebar_nav()
+        assert any(item["plugin_id"] == "IYUUAutoSeed" and item["icon"] == "mdi-seed-outline" for item in navs)
+        remotes = pm.get_plugin_remotes("IYUUAutoSeed")
+        assert remotes == [{"id": "IYUUAutoSeed", "url": "/plugin/file/iyuuautoseed/dist/assets/remoteEntry.js", "name": "IYUU自动辅种"}]
+        dash = pm.get_plugin_dashboard("IYUUAutoSeed", "")
+        assert dash is not None and dash.render_mode == "vue"
+
+        # 3. 校验全部 15 个 REST API 可按 NEO 方式挂载到 FastAPI 并正常响应
+        app = FastAPI()
+        for raw_api in pm.get_plugin_apis("IYUUAutoSeed"):
+            route = dict(raw_api)
+            route["path"] = f"/api/v1/plugin{route['path']}"
+            route.pop("auth", None)
+            route.pop("allow_anonymous", None)
+            app.add_api_route(**route)
+
+        client = TestClient(app)
+        for ep in ("/status", "/records", "/runs", "/sites", "/recheck", "/caches", "/options"):
+            resp = client.get(f"/api/v1/plugin/IYUUAutoSeed{ep}")
+            assert resp.status_code == 200, f"{ep} 返回异常状态码 {resp.status_code}: {resp.text}"
+            assert resp.json().get("success") is True
+    finally:
+        test_apsched.shutdown(wait=False)
+        sched._scheduler = prev_sched
+        sched._jobs = prev_jobs
+        pm._running_plugins = prev_running
+        pm._plugins = prev_plugins
+
 
