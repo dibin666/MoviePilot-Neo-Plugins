@@ -1,0 +1,46 @@
+api_version: 1
+runtime: binary
+id: SubscribeCal
+storage_namespace: SubscribeCal
+name: 订阅日历
+version: 2.3.0
+min_core_version: "1.0.0"
+description: 根据订阅生成追剧日历，支持 RFC 5545 iCal 导出、GitHub Gist 自动同步（OAuth 设备码 / PAT + 国内加速节点）、月历视图与近期时间轴。
+author: dibin666
+author_url: https://github.com/dibin666/MoviePilot-Neo-Plugins
+icon: icon.png
+label: 订阅,日历,iCal,Gist
+order: 42
+auth_level: 1
+binary: subscribecal
+permissions:
+  - kv:read
+  - kv:write
+  - config:read
+  - config:write
+  - subscribe:read
+  - metadata:read
+  - ui:esm
+http_proxy:
+  enabled: true
+  max_body_mb: 16
+  max_concurrency: 8
+resources:
+  max_memory_mb: 128
+cron_jobs:
+  - id: SubscribeCal
+    name: 订阅日历定时刷新
+    expr: "0 */12 * * *"
+    action: /refresh
+    description: 定时全量刷新订阅播出日期并按需同步到 GitHub Gist
+sidebar_nav:
+  - nav_key: main
+    title: 订阅日历
+    icon: calendar
+    section: automation
+    permission: manage
+    order: 42
+ui:
+  mode: hybrid
+  iframe_entry: ui/panel.html
+  mount_protocol: iframe

@@ -1,0 +1,664 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>订阅日历 · SubscribeCal</title>
+  <script src="/api/v1/plugin/bridge.js"></script>
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg-canvas: #111318;
+      --bg-surface: #181b22;
+      --bg-elevated: #20242e;
+      --fg-primary: #eef0f4;
+      --fg-secondary: #b4bac6;
+      --fg-muted: #7f8796;
+      --border-hairline: rgba(255, 255, 255, 0.1);
+      --accent-primary: #5b8cff;
+      --accent-soft: rgba(91, 140, 255, 0.16);
+      --status-success: #22c55e;
+      --status-warning: #f59e0b;
+      --status-error: #ef4444;
+      --radius: 10px;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      padding: 16px;
+      font-family: var(--font-sans, -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif);
+      font-size: 13px;
+      background: var(--bg-canvas, #111318);
+      color: var(--fg-primary, #eef0f4);
+      line-height: 1.5;
+    }
+    .header {
+      display: flex; flex-wrap: wrap; gap: 10px; align-items: center; justify-content: space-between;
+      margin-bottom: 14px;
+    }
+    .title-wrap { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+    h1 { margin: 0; font-size: 18px; font-weight: 600; }
+    .badge {
+      display: inline-flex; align-items: center; gap: 5px;
+      padding: 2px 8px; border-radius: 999px; font-size: 11px;
+      background: var(--bg-elevated, #20242e); color: var(--fg-secondary, #b4bac6);
+      border: 1px solid var(--border-hairline, rgba(255,255,255,0.1));
+    }
+    .badge.ok { color: var(--status-success, #22c55e); border-color: color-mix(in srgb, var(--status-success, #22c55e) 35%, transparent); }
+    .badge.warn { color: var(--status-warning, #f59e0b); border-color: color-mix(in srgb, var(--status-warning, #f59e0b) 35%, transparent); }
+    .actions { display: flex; gap: 8px; flex-wrap: wrap; }
+    button, .btn {
+      cursor: pointer; border-radius: 8px; padding: 6px 12px; font-size: 12px; font-weight: 500;
+      border: 1px solid var(--border-hairline, rgba(255,255,255,0.12));
+      background: var(--bg-elevated, #20242e); color: var(--fg-primary, #eef0f4);
+      transition: opacity .15s, border-color .15s;
+    }
+    button:hover:not(:disabled) { border-color: var(--accent-primary, #5b8cff); }
+    button:disabled { opacity: .5; cursor: not-allowed; }
+    button.primary { background: var(--accent-primary, #5b8cff); border-color: transparent; color: #fff; }
+    button.danger { color: var(--status-error, #ef4444); }
+    .tabs {
+      display: flex; gap: 4px; border-bottom: 1px solid var(--border-hairline, rgba(255,255,255,0.1));
+      margin-bottom: 14px; overflow-x: auto;
+    }
+    .tab {
+      background: transparent; border: none; border-bottom: 2px solid transparent; border-radius: 0;
+      padding: 8px 14px; color: var(--fg-secondary, #b4bac6); white-space: nowrap;
+    }
+    .tab.active { color: var(--accent-primary, #5b8cff); border-bottom-color: var(--accent-primary, #5b8cff); }
+    .card {
+      background: var(--bg-surface, #181b22);
+      border: 1px solid var(--border-hairline, rgba(255,255,255,0.1));
+      border-radius: var(--radius); padding: 14px; margin-bottom: 12px;
+    }
+    .notice {
+      padding: 10px 12px; border-radius: 8px; margin-bottom: 12px; font-size: 12px;
+      background: var(--accent-soft, rgba(91,140,255,0.12));
+      border: 1px solid color-mix(in srgb, var(--accent-primary, #5b8cff) 30%, transparent);
+      color: var(--fg-secondary, #b4bac6);
+    }
+    .notice.warn {
+      background: rgba(245, 158, 11, 0.1);
+      border-color: rgba(245, 158, 11, 0.3);
+    }
+    .cal-toolbar { display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; gap: 8px; }
+    .cal-grid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 6px; }
+    .cal-head { text-align: center; font-size: 11px; color: var(--fg-muted, #7f8796); padding: 4px 0; }
+    .cal-cell {
+      min-height: 92px; padding: 6px; border-radius: 8px;
+      background: var(--bg-canvas, #111318);
+      border: 1px solid var(--border-hairline, rgba(255,255,255,0.08));
+      display: flex; flex-direction: column; gap: 4px; cursor: pointer;
+      min-width: 0; overflow: hidden;
+    }
+    .cal-cell.other { opacity: .45; }
+    .cal-cell.today { border-color: var(--accent-primary, #5b8cff); }
+    .cal-day { font-size: 11px; font-weight: 600; color: var(--fg-secondary, #b4bac6); }
+    .cal-pill {
+      display: flex; align-items: center; gap: 5px;
+      font-size: 11px; padding: 2px 5px 2px 2px; border-radius: 5px;
+      background: var(--accent-soft, rgba(91,140,255,0.16)); color: var(--fg-primary, #eef0f4);
+      overflow: hidden; white-space: nowrap; min-width: 0;
+    }
+    .cal-pill-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; flex: 1; }
+    .cal-poster {
+      width: 18px; height: 26px; border-radius: 3px; object-fit: cover; flex: 0 0 18px;
+      background: var(--bg-elevated, #20242e); display: block;
+    }
+    .cal-poster-empty {
+      width: 18px; height: 26px; border-radius: 3px; flex: 0 0 18px;
+      background: linear-gradient(135deg, rgba(91,140,255,0.35), rgba(140,91,255,0.22));
+    }
+    .list-view { display: none; }
+    @media (max-width: 680px) {
+      .cal-grid { display: none; }
+      .list-view { display: block; }
+    }
+    .event-row {
+      display: flex; gap: 12px; padding: 10px; border-radius: 8px;
+      background: var(--bg-canvas, #111318);
+      border: 1px solid var(--border-hairline, rgba(255,255,255,0.08));
+      margin-bottom: 8px; align-items: flex-start; justify-content: space-between;
+    }
+    .event-main { display: flex; gap: 12px; align-items: flex-start; min-width: 0; flex: 1; }
+    .event-info { min-width: 0; flex: 1; }
+    .event-poster {
+      width: 44px; height: 64px; border-radius: 6px; object-fit: cover; flex: 0 0 44px;
+      background: var(--bg-elevated, #20242e); display: block;
+      border: 1px solid var(--border-hairline, rgba(255,255,255,0.08));
+    }
+    .event-poster-empty {
+      width: 44px; height: 64px; border-radius: 6px; flex: 0 0 44px;
+      display: flex; align-items: center; justify-content: center; font-weight: 700; font-size: 16px;
+      color: var(--fg-secondary, #b4bac6);
+      background: linear-gradient(135deg, rgba(91,140,255,0.25), rgba(140,91,255,0.18));
+      border: 1px solid var(--border-hairline, rgba(255,255,255,0.08));
+    }
+    .event-title { font-weight: 600; }
+    .event-sub { font-size: 12px; color: var(--fg-muted, #7f8796); margin-top: 2px; }
+    .grid-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+    @media (max-width: 680px) { .grid-2 { grid-template-columns: 1fr; } }
+    label { display: block; font-size: 12px; color: var(--fg-secondary, #b4bac6); margin-bottom: 4px; }
+    input[type="text"], input[type="password"], input[type="number"], select {
+      width: 100%; padding: 7px 9px; border-radius: 7px; font-size: 12px;
+      background: var(--bg-canvas, #111318); color: var(--fg-primary, #eef0f4);
+      border: 1px solid var(--border-hairline, rgba(255,255,255,0.14));
+    }
+    .check-row { display: flex; align-items: center; gap: 8px; padding-top: 4px; }
+    .check-row label { margin: 0; color: var(--fg-primary, #eef0f4); }
+    .field { margin-bottom: 10px; }
+    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; word-break: break-all; font-size: 12px; }
+    .url-box {
+      display: flex; gap: 8px; align-items: center; padding: 8px; border-radius: 7px;
+      background: var(--bg-canvas, #111318); border: 1px solid var(--border-hairline, rgba(255,255,255,0.1));
+    }
+    .url-box .mono { flex: 1; }
+    .oauth-code {
+      font-size: 26px; font-weight: 700; letter-spacing: 4px; text-align: center;
+      padding: 12px; border-radius: 8px; background: var(--bg-canvas, #111318);
+      border: 1px dashed var(--accent-primary, #5b8cff); margin: 10px 0;
+    }
+    .muted { color: var(--fg-muted, #7f8796); font-size: 12px; }
+    .hidden { display: none !important; }
+  </style>
+</head>
+<body>
+  <div class="header">
+    <div class="title-wrap">
+      <h1>订阅日历</h1>
+      <span id="badgeEnabled" class="badge">加载中…</span>
+      <span id="badgeEvents" class="badge">0 条日程</span>
+      <span id="badgeGist" class="badge">Gist 未连接</span>
+    </div>
+    <div class="actions">
+      <button id="btnRefresh" class="primary">立即刷新</button>
+      <button id="btnDownload">下载 .ics</button>
+      <button id="btnSyncGist">同步到 Gist</button>
+    </div>
+  </div>
+
+  <div id="capNotice" class="notice warn hidden"></div>
+
+  <div class="tabs">
+    <button class="tab active" data-tab="calendar">月历视图</button>
+    <button class="tab" data-tab="timeline">近期时间轴</button>
+    <button class="tab" data-tab="gist">Gist 同步</button>
+    <button class="tab" data-tab="settings">设置</button>
+  </div>
+
+  <!-- Calendar Tab -->
+  <section id="tab-calendar">
+    <div class="card">
+      <div class="cal-toolbar">
+        <div style="display:flex;gap:6px;align-items:center">
+          <button id="calPrev">‹ 上月</button>
+          <button id="calToday">今天</button>
+          <button id="calNext">下月 ›</button>
+        </div>
+        <strong id="calTitle"></strong>
+      </div>
+      <div class="cal-grid" id="calGrid"></div>
+      <div class="list-view" id="calList"></div>
+    </div>
+    <div class="card hidden" id="dayDetailCard">
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">
+        <strong id="dayDetailTitle"></strong>
+        <button id="dayDetailClose">收起</button>
+      </div>
+      <div id="dayDetailBody"></div>
+    </div>
+  </section>
+
+  <!-- Timeline Tab -->
+  <section id="tab-timeline" class="hidden">
+    <div class="card">
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;flex-wrap:wrap;gap:8px">
+        <strong>近 3 天 ~ 未来 21 天播出</strong>
+        <span class="muted" id="timelineMeta"></span>
+      </div>
+      <div id="timelineBody"><div class="muted">加载中…</div></div>
+    </div>
+  </section>
+
+  <!-- Gist Tab -->
+  <section id="tab-gist" class="hidden">
+    <div class="card">
+      <h3 style="margin:0 0 8px">GitHub Gist 云端 iCal 订阅</h3>
+      <p class="muted" style="margin:0 0 12px">
+        Neo-Go 插件透明代理严格要求登录态或 60 秒短链，外部日历软件（iOS / macOS / Google Calendar）无法长期免登拉取代理路径。推荐同步至私密 GitHub Gist，并通过下方国内加速节点订阅。
+      </p>
+      <div id="gistUrls" class="hidden">
+        <div class="field">
+          <label>最终订阅链接（含加速节点）</label>
+          <div class="url-box"><span class="mono" id="gistSubUrl"></span><button id="copySubUrl">复制</button></div>
+        </div>
+        <div class="field">
+          <label>原始 Gist Raw 链接</label>
+          <div class="url-box"><span class="mono" id="gistRawUrl"></span><button id="copyRawUrl">复制</button></div>
+        </div>
+        <div class="muted" id="gistSyncMeta" style="margin-bottom:10px"></div>
+      </div>
+
+      <div class="grid-2">
+        <div class="field">
+          <label>国内加速节点</label>
+          <select id="gistMirrorSelect"></select>
+        </div>
+        <div class="field">
+          <label>自定义加速前缀（留空直连）</label>
+          <input type="text" id="gistProxyCustom" placeholder="https://edgeone.gh-proxy.org/" />
+        </div>
+        <div class="field">
+          <label>Gist 文件名</label>
+          <input type="text" id="gistFilename" value="calendar.ics" />
+        </div>
+        <div class="field">
+          <label>已有 Gist ID（留空自动创建）</label>
+          <input type="text" id="gistId" placeholder="自动创建" />
+        </div>
+      </div>
+      <div style="display:flex;gap:14px;flex-wrap:wrap;margin:6px 0 12px">
+        <div class="check-row"><input type="checkbox" id="gistEnabled" /><label for="gistEnabled">自动同步到 Gist</label></div>
+        <div class="check-row"><input type="checkbox" id="gistPublic" /><label for="gistPublic">公开 Gist（默认私密）</label></div>
+      </div>
+      <div class="actions">
+        <button id="btnSaveGist" class="primary">保存并立即同步</button>
+        <button id="btnLogoutGh" class="danger hidden">解除 GitHub 授权</button>
+      </div>
+    </div>
+
+    <div class="grid-2">
+      <div class="card">
+        <h3 style="margin:0 0 8px">方式一：OAuth 设备码授权</h3>
+        <div class="field">
+          <label>自定义 OAuth Client ID（可选）</label>
+          <input type="text" id="oauthClientId" placeholder="留空使用内置公开 App" />
+        </div>
+        <button id="btnOAuthStart" class="primary">发起设备码授权</button>
+        <div id="oauthBox" class="hidden" style="margin-top:10px">
+          <div class="muted">请访问 <span class="mono" id="oauthUri"></span> 并输入：</div>
+          <div class="oauth-code" id="oauthCode"></div>
+          <div style="display:flex;gap:8px;justify-content:center">
+            <button id="copyOAuthCode">复制授权码</button>
+            <button id="btnOAuthCancel">取消等待</button>
+          </div>
+          <div class="muted" id="oauthStatus" style="text-align:center;margin-top:6px">等待授权确认…</div>
+        </div>
+      </div>
+
+      <div class="card">
+        <h3 style="margin:0 0 8px">方式二：Personal Access Token</h3>
+        <div class="field">
+          <label>GitHub Token（需 gist 权限；已保存时留空保持不变）</label>
+          <input type="password" id="patInput" placeholder="ghp_... / github_pat_..." />
+        </div>
+        <button id="btnVerifyPat" class="primary">验证并绑定 Token</button>
+        <div class="muted" id="patStatus" style="margin-top:8px"></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- Settings Tab -->
+  <section id="tab-settings" class="hidden">
+    <div class="card">
+      <h3 style="margin:0 0 10px">基本设置</h3>
+      <div class="grid-2">
+        <div class="field">
+          <label>日历名称</label>
+          <input type="text" id="cfgCalName" placeholder="追剧日历" />
+        </div>
+        <div class="field">
+          <label>时区</label>
+          <input type="text" id="cfgTZ" placeholder="Asia/Shanghai" />
+        </div>
+        <div class="field">
+          <label>定时刷新 Cron（标准 5 段，留空默认每 12 小时）</label>
+          <input type="text" id="cfgCron" placeholder="0 */12 * * *" />
+        </div>
+        <div class="field">
+          <label>可选 TMDB API Key（用于获取剧集单集播出日；已保存时保留）</label>
+          <input type="password" id="cfgTMDBKey" placeholder="留空则使用 Bangumi 或宿主缓存" />
+        </div>
+      </div>
+      <div style="display:flex;gap:16px;flex-wrap:wrap;margin:6px 0 12px">
+        <div class="check-row"><input type="checkbox" id="cfgEnabled" /><label for="cfgEnabled">启用订阅日历</label></div>
+        <div class="check-row"><input type="checkbox" id="cfgSidebar" /><label for="cfgSidebar">在侧边栏显示入口</label></div>
+      </div>
+      <div class="notice">
+        <strong>API v1 能力说明：</strong><br />
+        • 宿主 <code>/host/v1/metadata/tmdb</code> 当前仅返回剧集季摘要，不含单集 <code>air_date</code>；填入可选 TMDB API Key 后可精确获取 TMDB 单集播出日，Bangumi ID 订阅无需任何 Key。<br />
+        • 宿主暂未暴露下载历史接口，因此 <code>calc_time</code> 推算具体时刻暂不可用，事件统一输出 RFC 5545 全天事件（<code>VALUE=DATE</code>）。<br />
+        • 宿主暂未推送 <code>subscribe.added/modified/deleted</code> 事件，请通过 Cron 或手动刷新保持同步。
+      </div>
+      <button id="btnSaveCfg" class="primary">保存设置</button>
+    </div>
+  </section>
+
+  <script>
+    const bridge = window.mpPluginBridge;
+    const $ = (id) => document.getElementById(id);
+    const toast = {
+      ok: (m) => bridge?.toast?.success?.(m),
+      err: (m) => bridge?.toast?.error?.(m),
+      info: (m) => bridge?.toast?.info?.(m),
+    };
+
+    if (typeof bridge?.getTheme === 'function') bridge.getTheme().catch(() => {});
+
+    let state = { status: null, gist: null, year: new Date().getFullYear(), month: new Date().getMonth(), monthItems: [], oauthTimer: null, oauthSession: '' };
+
+    function esc(s) {
+      return String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+    }
+
+    async function api(path, opts) {
+      const res = await bridge.fetch(path, opts);
+      const data = await res.json();
+      return data;
+    }
+
+    function copyText(text) {
+      if (!text) return;
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(text).then(() => toast.ok('已复制')).catch(() => fallbackCopy(text));
+      } else {
+        fallbackCopy(text);
+      }
+    }
+    function fallbackCopy(text) {
+      const ta = document.createElement('textarea');
+      ta.value = text; ta.style.position = 'fixed'; ta.style.opacity = '0';
+      document.body.appendChild(ta); ta.select();
+      try { document.execCommand('copy'); toast.ok('已复制'); } catch { toast.info('请手动选中链接复制'); }
+      document.body.removeChild(ta);
+    }
+
+    function switchTab(name) {
+      document.querySelectorAll('.tab').forEach((t) => t.classList.toggle('active', t.dataset.tab === name));
+      ['calendar', 'timeline', 'gist', 'settings'].forEach((k) => $('tab-' + k).classList.toggle('hidden', k !== name));
+      if (name === 'timeline') loadTimeline();
+      if (name === 'calendar') loadMonth();
+      bridge?.reportHeight?.();
+    }
+    document.querySelectorAll('.tab').forEach((t) => t.addEventListener('click', () => switchTab(t.dataset.tab)));
+
+    async function loadStatus() {
+      const r = await api('/status');
+      if (!r?.success) return;
+      state.status = r.data;
+      state.gist = r.data.gist;
+      const cfg = r.data.config || {};
+      const ref = r.data.refresh || {};
+
+      $('badgeEnabled').textContent = cfg.enabled ? '已启用' : '未启用';
+      $('badgeEnabled').className = 'badge ' + (cfg.enabled ? 'ok' : 'warn');
+      $('badgeEvents').textContent = (ref.event_count || state.gist?.event_count || 0) + ' 条日程';
+      $('badgeGist').textContent = state.gist?.authenticated ? ('Gist @' + (state.gist.github_user || '已授权')) : 'Gist 未授权';
+      $('badgeGist').className = 'badge ' + (state.gist?.authenticated ? 'ok' : '');
+
+      const notices = [];
+      if (ref.tmdb_key_missing > 0 && !r.data.has_tmdb_key) {
+        notices.push(`有 ${ref.tmdb_key_missing} 个 TMDB 订阅缺少单集播出日期：请在「设置」填写可选 TMDB API Key，或绑定 Bangumi ID。`);
+      }
+      if (ref.last_error) notices.push(ref.last_error);
+      if (notices.length) {
+        $('capNotice').textContent = notices.join(' ');
+        $('capNotice').classList.remove('hidden');
+      } else {
+        $('capNotice').classList.add('hidden');
+      }
+
+      // Fill settings
+      $('cfgEnabled').checked = Boolean(cfg.enabled);
+      $('cfgSidebar').checked = cfg.sidebar_nav !== false;
+      $('cfgCalName').value = cfg.calname || '追剧日历';
+      $('cfgTZ').value = cfg.tz || 'Asia/Shanghai';
+      $('cfgCron').value = cfg.cron || '';
+      $('cfgTMDBKey').value = '';
+      $('cfgTMDBKey').placeholder = cfg.has_tmdb_api_key ? '已保存（留空保留）' : '留空则使用 Bangumi 或宿主缓存';
+
+      renderGist(state.gist);
+    }
+
+    function renderGist(g) {
+      if (!g) return;
+      const sel = $('gistMirrorSelect');
+      if (!sel.options.length && Array.isArray(g.mirrors)) {
+        g.mirrors.forEach((m) => {
+          const opt = document.createElement('option');
+          opt.value = m.value; opt.textContent = m.title;
+          sel.appendChild(opt);
+        });
+      }
+      sel.value = g.gist_proxy || '';
+      $('gistProxyCustom').value = g.gist_proxy || '';
+      $('gistFilename').value = g.gist_filename || 'calendar.ics';
+      $('gistId').value = g.gist_id || '';
+      $('gistEnabled').checked = Boolean(g.enabled);
+      $('gistPublic').checked = Boolean(g.gist_public);
+      $('btnLogoutGh').classList.toggle('hidden', !g.authenticated);
+      if (g.subscribe_url || g.raw_url) {
+        $('gistUrls').classList.remove('hidden');
+        $('gistSubUrl').textContent = g.subscribe_url || g.raw_url;
+        $('gistRawUrl').textContent = g.raw_url || '';
+        $('gistSyncMeta').textContent = (g.last_sync_at ? ('上次同步：' + g.last_sync_at + ' · ' + (g.event_count || 0) + ' 条日程') : '尚未同步') + (g.last_error ? (' · 错误：' + g.last_error) : '');
+      } else {
+        $('gistUrls').classList.add('hidden');
+      }
+    }
+
+    $('gistMirrorSelect').addEventListener('change', (e) => {
+      $('gistProxyCustom').value = e.target.value;
+    });
+
+    function pad(n) { return String(n).padStart(2, '0'); }
+    function dateKey(d) { return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`; }
+
+    async function loadMonth() {
+      const first = new Date(state.year, state.month, 1);
+      const start = new Date(first);
+      start.setDate(start.getDate() - start.getDay());
+      const end = new Date(start);
+      end.setDate(end.getDate() + 41);
+      $('calTitle').textContent = `${state.year} 年 ${state.month + 1} 月`;
+      const r = await api(`/events?start=${dateKey(start)}&end=${dateKey(end)}`);
+      state.monthItems = Array.isArray(r?.data) ? r.data : [];
+      renderCalendar(start);
+    }
+
+    function renderCalendar(gridStart) {
+      const byDay = {};
+      state.monthItems.forEach((it) => { (byDay[it.date] ||= []).push(it); });
+      const todayKey = dateKey(new Date());
+      const grid = $('calGrid');
+      const heads = ['日', '一', '二', '三', '四', '五', '六'].map((d) => `<div class="cal-head">周${d}</div>`).join('');
+      let cells = '';
+      for (let i = 0; i < 42; i++) {
+        const d = new Date(gridStart);
+        d.setDate(d.getDate() + i);
+        const k = dateKey(d);
+        const evs = byDay[k] || [];
+        const cls = ['cal-cell'];
+        if (d.getMonth() !== state.month) cls.push('other');
+        if (k === todayKey) cls.push('today');
+        const pills = evs.slice(0, 3).map((e) => {
+          const thumb = safeImgUrl(e.poster)
+            ? `<img class="cal-poster" src="${esc(safeImgUrl(e.poster))}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.style.display='none'" />`
+            : `<span class="cal-poster-empty" aria-hidden="true"></span>`;
+          return `<div class="cal-pill" title="${esc(e.summary)}">${thumb}<span class="cal-pill-text">${esc(e.name)}${e.episode ? ' E' + pad(e.episode) : ''}</span></div>`;
+        }).join('');
+        const more = evs.length > 3 ? `<div class="muted">+${evs.length - 3}</div>` : '';
+        cells += `<div class="${cls.join(' ')}" data-day="${k}"><div class="cal-day">${d.getDate()}</div>${pills}${more}</div>`;
+      }
+      grid.innerHTML = heads + cells;
+      grid.querySelectorAll('[data-day]').forEach((el) => el.addEventListener('click', () => showDay(el.dataset.day, byDay[el.dataset.day] || [])));
+
+      const listDays = Object.keys(byDay).sort();
+      $('calList').innerHTML = listDays.length
+        ? listDays.map((k) => `<div style="margin-bottom:8px"><div class="cal-day" style="margin-bottom:4px">${k}</div>${byDay[k].map(renderEventRow).join('')}</div>`).join('')
+        : '<div class="muted">本月暂无播出日程</div>';
+      bridge?.reportHeight?.();
+    }
+
+    function safeImgUrl(raw) {
+      const u = String(raw || '').trim();
+      return /^https?:\/\//i.test(u) ? u : '';
+    }
+
+    function renderEventRow(e) {
+      const ep = e.episode != null ? `${e.season != null ? 'S' + pad(e.season) : ''}E${pad(e.episode)}` : (e.type || '');
+      const posterUrl = safeImgUrl(e.poster);
+      const initial = esc(String(e.name || e.summary || '?').trim().slice(0, 1));
+      const cover = posterUrl
+        ? `<img class="event-poster" src="${esc(posterUrl)}" alt="${esc(e.name || '')}" data-initial="${initial}" loading="lazy" referrerpolicy="no-referrer" onerror="const d=document.createElement('div');d.className='event-poster-empty';d.textContent=this.dataset.initial||'?';this.replaceWith(d)" />`
+        : `<div class="event-poster-empty">${initial}</div>`;
+      const meta = [ep, e.episode_name, e.vote ? `★ ${Number(e.vote).toFixed(1)}` : ''].filter(Boolean).join(' · ');
+      return `<div class="event-row"><div class="event-main">${cover}<div class="event-info"><div class="event-title">${esc(e.summary || e.name)}</div><div class="event-sub">${esc(meta)}</div>${e.description ? `<div class="event-sub">${esc(e.description.slice(0, 120))}</div>` : ''}</div></div><span class="badge">${esc(e.source || (e.bangumiid && !e.tmdbid ? 'bgm' : 'tmdb'))}</span></div>`;
+    }
+
+    function showDay(k, evs) {
+      $('dayDetailTitle').textContent = k + `（${evs.length} 条）`;
+      $('dayDetailBody').innerHTML = evs.length ? evs.map(renderEventRow).join('') : '<div class="muted">当天无播出日程</div>';
+      $('dayDetailCard').classList.remove('hidden');
+      bridge?.reportHeight?.();
+    }
+    $('dayDetailClose').addEventListener('click', () => $('dayDetailCard').classList.add('hidden'));
+    $('calPrev').addEventListener('click', () => { state.month--; if (state.month < 0) { state.month = 11; state.year--; } loadMonth(); });
+    $('calNext').addEventListener('click', () => { state.month++; if (state.month > 11) { state.month = 0; state.year++; } loadMonth(); });
+    $('calToday').addEventListener('click', () => { const n = new Date(); state.year = n.getFullYear(); state.month = n.getMonth(); loadMonth(); });
+
+    async function loadTimeline() {
+      const r = await api('/grouped_events?before_days=3&after_days=21');
+      const items = Array.isArray(r?.data) ? r.data : [];
+      $('timelineMeta').textContent = `共 ${items.length} 条`;
+      if (!items.length) {
+        $('timelineBody').innerHTML = '<div class="muted">近期暂无播出日程。可点击「立即刷新」或检查 TMDB Key / Bangumi 绑定。</div>';
+        return;
+      }
+      const byDay = {};
+      items.forEach((it) => { (byDay[it.date] ||= []).push(it); });
+      $('timelineBody').innerHTML = Object.keys(byDay).sort().map((d) =>
+        `<div style="margin-bottom:10px"><div style="font-weight:600;margin-bottom:4px;color:var(--accent-primary,#5b8cff)">${esc(d)}</div>${byDay[d].map(renderEventRow).join('')}</div>`
+      ).join('');
+      bridge?.reportHeight?.();
+    }
+
+    $('btnRefresh').addEventListener('click', async () => {
+      $('btnRefresh').disabled = true;
+      try {
+        const r = await api('/refresh?sync=1', { method: 'POST' });
+        if (r?.success) toast.ok(r.message || '已刷新'); else toast.err(r?.message || '刷新失败');
+        await loadStatus(); await loadMonth();
+      } catch (e) { toast.err(String(e)); }
+      finally { $('btnRefresh').disabled = false; }
+    });
+
+    $('btnDownload').addEventListener('click', async () => {
+      try {
+        const res = await bridge.fetch('/download/calendar.ics');
+        const txt = await res.text();
+        const blob = new Blob([txt], { type: 'text/calendar;charset=utf-8' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a'); a.href = url; a.download = 'calendar.ics';
+        document.body.appendChild(a); a.click(); a.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 5000);
+        toast.ok('已触发 .ics 下载');
+      } catch (e) {
+        try {
+          const signed = await bridge.signUrl('/download/calendar.ics');
+          toast.info('请在浏览器打开短链下载：' + signed);
+        } catch { toast.err('下载失败：' + String(e)); }
+      }
+    });
+
+    $('btnSyncGist').addEventListener('click', () => syncGistNow());
+    $('btnSaveGist').addEventListener('click', () => syncGistNow());
+
+    async function syncGistNow() {
+      const payload = {
+        gist_enabled: $('gistEnabled').checked,
+        gist_public: $('gistPublic').checked,
+        gist_filename: $('gistFilename').value.trim(),
+        gist_id: $('gistId').value.trim(),
+        gist_proxy: $('gistProxyCustom').value.trim(),
+      };
+      const r = await api('/gist/sync', { method: 'POST', body: payload });
+      if (r?.success) toast.ok(r.message || '已同步 Gist'); else toast.err(r?.message || '同步失败');
+      if (r?.data) { state.gist = r.data; renderGist(r.data); }
+      await loadStatus();
+    }
+
+    $('copySubUrl').addEventListener('click', () => copyText($('gistSubUrl').textContent));
+    $('copyRawUrl').addEventListener('click', () => copyText($('gistRawUrl').textContent));
+    $('copyOAuthCode').addEventListener('click', () => copyText($('oauthCode').textContent));
+
+    $('btnVerifyPat').addEventListener('click', async () => {
+      const tok = $('patInput').value.trim();
+      const r = await api('/github/token/verify', { method: 'POST', body: { token: tok || '__KEEP__' } });
+      $('patStatus').textContent = r?.message || '';
+      if (r?.success) { toast.ok(r.message); $('patInput').value = ''; await loadStatus(); }
+      else toast.err(r?.message || 'Token 验证失败');
+    });
+
+    $('btnLogoutGh').addEventListener('click', async () => {
+      const r = await api('/github/oauth/logout', { method: 'POST' });
+      if (r?.success) { toast.ok('已解除授权'); await loadStatus(); }
+    });
+
+    function stopOAuth() {
+      if (state.oauthTimer) { clearInterval(state.oauthTimer); state.oauthTimer = null; }
+      $('oauthBox').classList.add('hidden');
+    }
+    $('btnOAuthCancel').addEventListener('click', stopOAuth);
+
+    $('btnOAuthStart').addEventListener('click', async () => {
+      stopOAuth();
+      const r = await api('/github/oauth/start', { method: 'POST', body: { client_id: $('oauthClientId').value.trim() } });
+      if (!r?.success) { toast.err(r?.message || '发起失败'); return; }
+      state.oauthSession = r.data.session_id;
+      $('oauthUri').textContent = r.data.verification_uri || 'https://github.com/login/device';
+      $('oauthCode').textContent = r.data.user_code || '';
+      $('oauthStatus').textContent = '等待用户在 GitHub 确认授权…';
+      $('oauthBox').classList.remove('hidden');
+      const intervalMs = Math.max(5, Number(r.data.interval) || 5) * 1000;
+      state.oauthTimer = setInterval(async () => {
+        const pr = await api('/github/oauth/poll', {
+          method: 'POST',
+          body: {
+            session_id: state.oauthSession,
+            gist_proxy: $('gistProxyCustom').value.trim(),
+            gist_filename: $('gistFilename').value.trim(),
+            gist_id: $('gistId').value.trim(),
+            gist_public: $('gistPublic').checked,
+          },
+        });
+        if (!pr?.success) { $('oauthStatus').textContent = pr?.message || '授权失败'; stopOAuth(); toast.err(pr?.message || '授权失败'); return; }
+        if (pr?.data?.status === 'authorized') {
+          stopOAuth(); toast.ok(pr.message || '授权并同步成功'); await loadStatus();
+        } else {
+          $('oauthStatus').textContent = pr?.message || '等待确认…';
+        }
+      }, intervalMs);
+    });
+
+    $('btnSaveCfg').addEventListener('click', async () => {
+      const body = {
+        enabled: $('cfgEnabled').checked,
+        sidebar_nav: $('cfgSidebar').checked,
+        calname: $('cfgCalName').value.trim() || '追剧日历',
+        tz: $('cfgTZ').value.trim() || 'Asia/Shanghai',
+        cron: $('cfgCron').value.trim(),
+        tmdb_api_key: $('cfgTMDBKey').value.trim() ? $('cfgTMDBKey').value.trim() : '__KEEP__',
+      };
+      const r = await api('/config', { method: 'PUT', body });
+      if (r?.success) { toast.ok('设置已保存'); await loadStatus(); }
+      else toast.err(r?.message || '保存失败');
+    });
+
+    (async () => {
+      await loadStatus();
+      await loadMonth();
+    })().catch((e) => toast.err('初始化失败：' + String(e)));
+  </script>
+</body>
+</html>

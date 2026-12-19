@@ -1,0 +1,70 @@
+{
+  "schema_version": 1,
+  "name": "dibin666 MoviePilot-Neo-Go Plugins",
+  "description": "Community MoviePilot-Neo-Go Plugin API v1 (runtime: binary) ports of SubscribeCal and IYUUAutoSeed.",
+  "updated_at": "2026-12-19T05:36:00Z",
+  "plugins": [
+    {
+      "id": "SubscribeCal",
+      "name": "订阅日历",
+      "version": "2.3.0",
+      "api_version": 1,
+      "runtime": "binary",
+      "description": "根据订阅生成追剧日历，支持 RFC 5545 iCal 导出、GitHub Gist 自动同步（OAuth 设备码 / PAT + 国内加速节点）、月历视图与近期时间轴。",
+      "author": "dibin666",
+      "author_url": "https://github.com/dibin666/MoviePilot-Neo-Plugins",
+      "icon": "icon.png",
+      "label": "订阅,日历,iCal,Gist",
+      "min_core_version": "1.0.0",
+      "permissions": [
+        "kv:read",
+        "kv:write",
+        "config:read",
+        "config:write",
+        "subscribe:read",
+        "metadata:read",
+        "ui:esm"
+      ],
+      "requires": {},
+      "artifacts": {
+        "linux/amd64": {
+          "url": "https://github.com/dibin666/MoviePilot-Neo-Plugins/releases/download/neo-go-plugins/SubscribeCal-2.3.0-linux-amd64.tar.gz",
+          "sha256": "cd0e911e96247eabc88f5a134924fd6b62ec1298c220eaf8ab7df73a83442b30",
+          "size": 3279832
+        }
+      }
+    },
+    {
+      "id": "IYUUAutoSeed",
+      "name": "IYUU自动辅种",
+      "version": "3.1.0",
+      "api_version": 1,
+      "runtime": "binary",
+      "description": "基于 IYUU 官方 API 自动辅种（Go 原生移植）：内置 qBittorrent / Transmission / rTorrent 直连适配器（支持主辅分离与 qB 5.x），复用宿主 SiteFetch 保护站点 Cookie，提供实时进度、失败诊断、站点熔断与精细缓存管理。",
+      "author": "dibin666,jxxghp,CKun",
+      "author_url": "https://github.com/dibin666/MoviePilot-Neo-Plugins",
+      "icon": "icon.png",
+      "label": "IYUU,辅种,下载器,自动化",
+      "min_core_version": "1.0.0",
+      "permissions": [
+        "kv:read",
+        "kv:write",
+        "config:read",
+        "config:write",
+        "site:read",
+        "site:fetch",
+        "downloader:read",
+        "notify:send",
+        "ui:esm"
+      ],
+      "requires": {},
+      "artifacts": {
+        "linux/amd64": {
+          "url": "https://github.com/dibin666/MoviePilot-Neo-Plugins/releases/download/neo-go-plugins/IYUUAutoSeed-3.1.0-linux-amd64.tar.gz",
+          "sha256": "0b85daece2c0451110b090a02091c95509669dfcca32442ebcd8720ebcd070de",
+          "size": 3463939
+        }
+      }
+    }
+  ]
+}

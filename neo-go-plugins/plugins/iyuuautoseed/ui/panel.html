@@ -1,0 +1,673 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>IYUU 自动辅种 · IYUUAutoSeed</title>
+  <script src="/api/v1/plugin/bridge.js"></script>
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg-canvas: #111318;
+      --bg-surface: #181b22;
+      --bg-elevated: #20242e;
+      --fg-primary: #eef0f4;
+      --fg-secondary: #b4bac6;
+      --fg-muted: #7f8796;
+      --border-hairline: rgba(255, 255, 255, 0.1);
+      --accent-primary: #5b8cff;
+      --accent-soft: rgba(91, 140, 255, 0.15);
+      --status-success: #22c55e;
+      --status-warning: #f59e0b;
+      --status-error: #ef4444;
+      --radius: 10px;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0; padding: 16px;
+      font-family: var(--font-sans, -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif);
+      font-size: 13px; line-height: 1.5;
+      background: var(--bg-canvas, #111318);
+      color: var(--fg-primary, #eef0f4);
+    }
+    .header { display: flex; flex-wrap: wrap; gap: 10px; justify-content: space-between; align-items: center; margin-bottom: 12px; }
+    h1 { margin: 0; font-size: 18px; font-weight: 600; }
+    h3 { margin: 0 0 10px; font-size: 14px; }
+    .badge {
+      display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px;
+      border-radius: 999px; font-size: 11px;
+      background: var(--bg-elevated, #20242e); color: var(--fg-secondary, #b4bac6);
+      border: 1px solid var(--border-hairline, rgba(255,255,255,0.1));
+    }
+    .badge.ok { color: var(--status-success, #22c55e); border-color: rgba(34,197,94,0.35); }
+    .badge.warn { color: var(--status-warning, #f59e0b); border-color: rgba(245,158,11,0.35); }
+    .badge.err { color: var(--status-error, #ef4444); border-color: rgba(239,68,68,0.35); }
+    .actions { display: flex; gap: 8px; flex-wrap: wrap; }
+    button {
+      cursor: pointer; border-radius: 8px; padding: 6px 11px; font-size: 12px; font-weight: 500;
+      border: 1px solid var(--border-hairline, rgba(255,255,255,0.12));
+      background: var(--bg-elevated, #20242e); color: var(--fg-primary, #eef0f4);
+    }
+    button:hover:not(:disabled) { border-color: var(--accent-primary, #5b8cff); }
+    button:disabled { opacity: .5; cursor: not-allowed; }
+    button.primary { background: var(--accent-primary, #5b8cff); border-color: transparent; color: #fff; }
+    button.danger { color: var(--status-error, #ef4444); }
+    .tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--border-hairline, rgba(255,255,255,0.1)); margin-bottom: 14px; overflow-x: auto; }
+    .tab { background: transparent; border: none; border-bottom: 2px solid transparent; border-radius: 0; padding: 8px 14px; color: var(--fg-secondary, #b4bac6); white-space: nowrap; }
+    .tab.active { color: var(--accent-primary, #5b8cff); border-bottom-color: var(--accent-primary, #5b8cff); }
+    .card { background: var(--bg-surface, #181b22); border: 1px solid var(--border-hairline, rgba(255,255,255,0.1)); border-radius: var(--radius); padding: 14px; margin-bottom: 12px; }
+    .notice { padding: 10px 12px; border-radius: 8px; margin-bottom: 12px; font-size: 12px; background: rgba(245,158,11,0.1); border: 1px solid rgba(245,158,11,0.3); color: var(--fg-secondary, #b4bac6); }
+    .live-banner { padding: 10px 12px; border-radius: 8px; margin-bottom: 12px; background: var(--accent-soft, rgba(91,140,255,0.15)); border: 1px solid var(--accent-primary, #5b8cff); }
+    .kpi-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 10px; margin-bottom: 12px; }
+    .kpi { padding: 12px; border-radius: 9px; background: var(--bg-surface, #181b22); border: 1px solid var(--border-hairline, rgba(255,255,255,0.08)); }
+    .kpi-val { font-size: 20px; font-weight: 700; margin-top: 2px; }
+    .kpi-lbl { font-size: 11px; color: var(--fg-muted, #7f8796); }
+    .grid-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+    @media (max-width: 720px) { .grid-2 { grid-template-columns: 1fr; } }
+    label { display: block; font-size: 12px; color: var(--fg-secondary, #b4bac6); margin-bottom: 4px; }
+    input[type="text"], input[type="password"], input[type="number"], select, textarea {
+      width: 100%; padding: 7px 9px; border-radius: 7px; font-size: 12px;
+      background: var(--bg-canvas, #111318); color: var(--fg-primary, #eef0f4);
+      border: 1px solid var(--border-hairline, rgba(255,255,255,0.14));
+      font-family: inherit;
+    }
+    .field { margin-bottom: 10px; }
+    .check-row { display: flex; align-items: center; gap: 7px; }
+    .check-row label { margin: 0; color: var(--fg-primary, #eef0f4); }
+    table { width: 100%; border-collapse: collapse; font-size: 12px; }
+    th, td { text-align: left; padding: 7px 8px; border-bottom: 1px solid var(--border-hairline, rgba(255,255,255,0.08)); vertical-align: top; }
+    th { color: var(--fg-muted, #7f8796); font-weight: 500; }
+    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11px; word-break: break-all; }
+    .rec-item { border: 1px solid var(--border-hairline, rgba(255,255,255,0.08)); border-radius: 8px; background: var(--bg-canvas, #111318); margin-bottom: 8px; overflow: hidden; }
+    .rec-head { display: flex; gap: 8px; justify-content: space-between; align-items: center; padding: 8px 10px; cursor: pointer; }
+    .rec-body { padding: 8px 10px; border-top: 1px solid var(--border-hairline, rgba(255,255,255,0.08)); font-size: 12px; background: rgba(255,255,255,0.02); }
+    .chips { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 10px; align-items: center; }
+    .chip { padding: 4px 10px; border-radius: 999px; font-size: 11px; background: var(--bg-canvas, #111318); border: 1px solid var(--border-hairline, rgba(255,255,255,0.12)); color: var(--fg-secondary, #b4bac6); cursor: pointer; }
+    .chip.active { background: var(--accent-soft, rgba(91,140,255,0.18)); color: var(--accent-primary, #5b8cff); border-color: var(--accent-primary, #5b8cff); }
+    .muted { color: var(--fg-muted, #7f8796); font-size: 12px; }
+    .hidden { display: none !important; }
+    .sub-box { padding: 10px; border-radius: 8px; background: var(--bg-canvas, #111318); border: 1px solid var(--border-hairline, rgba(255,255,255,0.08)); margin-bottom: 8px; }
+  </style>
+</head>
+<body>
+  <div class="header">
+    <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+      <h1>IYUU 自动辅种</h1>
+      <span id="badgeState" class="badge">加载中…</span>
+      <span id="badgeToken" class="badge">Token 未配置</span>
+      <span id="badgeSplit" class="badge hidden">主辅分离</span>
+    </div>
+    <div class="actions">
+      <button id="btnRun" class="primary">立即辅种</button>
+      <button id="btnDryRun">模拟运行</button>
+      <button id="btnClearRun">清缓存运行</button>
+      <button id="btnStop" class="danger hidden">停止</button>
+      <button id="btnRecheck">立即校验</button>
+    </div>
+  </div>
+
+  <div id="liveBanner" class="live-banner hidden"></div>
+  <div id="capNotice" class="notice">
+    <strong>API v1 适配说明：</strong>宿主 <code>/host/v1/*</code> 当前未提供下载器添加接口，请在「下载器与站点」配置 qBittorrent / Transmission / rTorrent 直连端点（凭据仅存插件隔离 KV 并脱敏显示）；站点 Cookie 始终保留在宿主内由 <code>site:fetch</code> 代发，若宿主以 UTF-8 字符串返回二进制 <code>.torrent</code> 出现损坏，请为对应站点补充 <code>passkey / api_key / rss_key</code> 覆盖项直下签名链接。
+  </div>
+
+  <div class="tabs">
+    <button class="tab active" data-tab="overview">概览</button>
+    <button class="tab" data-tab="records">辅种明细</button>
+    <button class="tab" data-tab="infra">下载器与站点</button>
+    <button class="tab" data-tab="history">历史与缓存</button>
+    <button class="tab" data-tab="settings">设置</button>
+  </div>
+
+  <!-- Overview -->
+  <section id="tab-overview">
+    <div class="kpi-grid" id="kpiGrid"></div>
+    <div class="grid-2">
+      <div class="card">
+        <h3>已配置直连下载器</h3>
+        <div id="dlCards" class="muted">加载中…</div>
+      </div>
+      <div class="card">
+        <h3>最近一轮运行摘要</h3>
+        <div id="latestRunBox" class="muted">尚无运行记录</div>
+      </div>
+    </div>
+    <div class="card">
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">
+        <h3 style="margin:0">最近辅种动态</h3>
+        <button id="goRecords">查看全部明细</button>
+      </div>
+      <div id="recentRecordsBox" class="muted">暂无记录</div>
+    </div>
+  </section>
+
+  <!-- Records -->
+  <section id="tab-records" class="hidden">
+    <div class="card">
+      <div class="chips" id="recStatusChips">
+        <span class="chip active" data-status="all">全部</span>
+        <span class="chip" data-status="success">成功</span>
+        <span class="chip" data-status="failed">失败</span>
+        <span class="chip" data-status="fail_retry">待复验</span>
+        <span class="chip" data-status="fail_dead">永久失效</span>
+        <span class="chip" data-status="fail_temp">暂态异常</span>
+        <span class="chip" data-status="fail_credential">凭据被拒</span>
+      </div>
+      <div class="grid-2" style="margin-bottom:10px">
+        <input type="text" id="recKeyword" placeholder="搜索种子名 / Hash / 站点 / 失败原因…" />
+        <div style="display:flex;gap:8px">
+          <select id="recFilterDL"><option value="">全部下载器</option></select>
+          <select id="recFilterSite"><option value="">全部站点</option></select>
+          <button id="btnRecSearch">筛选</button>
+          <button id="btnRecClear" class="danger">清空失败</button>
+        </div>
+      </div>
+      <div id="recordsList"><div class="muted">加载中…</div></div>
+    </div>
+  </section>
+
+  <!-- Downloaders & Sites -->
+  <section id="tab-infra" class="hidden">
+    <div class="card">
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px">
+        <h3 style="margin:0">直连下载器配置（qBittorrent 4.x/5.x · Transmission · rTorrent）</h3>
+        <div class="actions">
+          <button id="btnAddDL">+ 添加下载器</button>
+          <button id="btnSaveDL" class="primary">保存下载器配置</button>
+        </div>
+      </div>
+      <div id="dlEditor"></div>
+    </div>
+
+    <div class="card">
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px">
+        <h3 style="margin:0">站点健康与熔断诊断（宿主脱敏站点）</h3>
+        <button id="btnUnholdAll">解除全部熔断</button>
+      </div>
+      <div style="overflow-x:auto">
+        <table>
+          <thead><tr><th>站点</th><th>域名</th><th>IYUU 映射</th><th>状态</th><th>成功/失败</th><th>操作</th></tr></thead>
+          <tbody id="sitesTable"><tr><td colspan="6" class="muted">加载中…</td></tr></tbody>
+        </table>
+      </div>
+    </div>
+
+    <div class="card">
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px">
+        <h3 style="margin:0">可选站点参数覆盖（直下签名链接 / API Key / Passkey，绝不读宿主 Cookie）</h3>
+        <div class="actions">
+          <button id="btnAddSiteOv">+ 添加覆盖</button>
+          <button id="btnSaveSiteOv" class="primary">保存覆盖配置</button>
+        </div>
+      </div>
+      <div id="siteOvEditor"></div>
+    </div>
+  </section>
+
+  <!-- History & Cache -->
+  <section id="tab-history" class="hidden">
+    <div class="card">
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px">
+        <h3 style="margin:0">辅种缓存桶管理</h3>
+        <div class="actions">
+          <button data-clear-cache="temp_error">清暂态</button>
+          <button data-clear-cache="retry">清待复验</button>
+          <button data-clear-cache="dead">清永久失效</button>
+          <button data-clear-cache="success">清成功</button>
+          <button data-clear-cache="all" class="danger">全部清空</button>
+        </div>
+      </div>
+      <div class="chips" id="cacheChips">
+        <span class="chip active" data-ctype="retry">待复验</span>
+        <span class="chip" data-ctype="dead">永久失效</span>
+        <span class="chip" data-ctype="temp_error">暂态失败</span>
+        <span class="chip" data-ctype="success">成功缓存</span>
+      </div>
+      <div id="cacheList" class="muted">加载中…</div>
+    </div>
+
+    <div class="card">
+      <h3>运行历史报告（最近 30 轮）</h3>
+      <div style="overflow-x:auto">
+        <table>
+          <thead><tr><th>时间</th><th>触发</th><th>状态</th><th>扫描/符合</th><th>成功/存在/失败</th><th>耗时</th></tr></thead>
+          <tbody id="runsTable"><tr><td colspan="6" class="muted">加载中…</td></tr></tbody>
+        </table>
+      </div>
+    </div>
+
+    <div class="card">
+      <h3>待校验队列</h3>
+      <div id="recheckList" class="muted">空</div>
+    </div>
+  </section>
+
+  <!-- Settings -->
+  <section id="tab-settings" class="hidden">
+    <div class="card">
+      <h3>IYUU 令牌与调度</h3>
+      <div class="grid-2">
+        <div class="field">
+          <label>IYUU Token（已保存时留空保持不变）</label>
+          <div style="display:flex;gap:8px">
+            <input type="password" id="cfgToken" placeholder="IYUUxxxxxx..." style="flex:1" />
+            <button id="btnTestIYUU">测试连接</button>
+          </div>
+          <div class="muted" id="iyuuTestMsg" style="margin-top:4px"></div>
+        </div>
+        <div class="field">
+          <label>定时任务 Cron（标准 5 段，如 0 */6 * * *）</label>
+          <input type="text" id="cfgCron" placeholder="0 */6 * * *" />
+        </div>
+        <div class="field">
+          <label>源下载器名称（逗号分隔；留空使用全部已启用下载器）</label>
+          <input type="text" id="cfgSources" placeholder="留空表示全部已启用下载器" />
+        </div>
+        <div class="field">
+          <label>主辅分离目标下载器（留空则同源添加）</label>
+          <input type="text" id="cfgAutoDL" placeholder="例如：qB-Seed" />
+        </div>
+        <div class="field">
+          <label>辅种后标签（逗号分隔）</label>
+          <input type="text" id="cfgLabels" placeholder="已整理,辅种" />
+        </div>
+        <div class="field">
+          <label>辅种后分类</label>
+          <input type="text" id="cfgCategory" />
+        </div>
+        <div class="field">
+          <label>跳过标签（逗号分隔）</label>
+          <input type="text" id="cfgNoLabels" />
+        </div>
+        <div class="field">
+          <label>最小辅种体积（GB，0 不限）</label>
+          <input type="number" step="0.1" id="cfgSize" />
+        </div>
+        <div class="field">
+          <label>保留明细条数（50 - 2000）</label>
+          <input type="number" id="cfgMaxRec" />
+        </div>
+        <div class="field">
+          <label>跳过路径前缀（每行一条）</label>
+          <textarea id="cfgNoPaths" rows="2"></textarea>
+        </div>
+      </div>
+      <div style="display:flex;gap:16px;flex-wrap:wrap;margin:8px 0 12px">
+        <div class="check-row"><input type="checkbox" id="cfgEnabled" /><label for="cfgEnabled">启用自动辅种</label></div>
+        <div class="check-row"><input type="checkbox" id="cfgSkipVerify" /><label for="cfgSkipVerify">跳过校验</label></div>
+        <div class="check-row"><input type="checkbox" id="cfgAutoStart" /><label for="cfgAutoStart">添加后自动开始</label></div>
+        <div class="check-row"><input type="checkbox" id="cfgReusePath" /><label for="cfgReusePath">沿用原种保存路径（关 ATM）</label></div>
+        <div class="check-row"><input type="checkbox" id="cfgAutoCat" /><label for="cfgAutoCat">继承原种分类</label></div>
+        <div class="check-row"><input type="checkbox" id="cfgHostTag" /><label for="cfgHostTag">站点名写入标签</label></div>
+        <div class="check-row"><input type="checkbox" id="cfgNotify" /><label for="cfgNotify">发送完成/异常通知</label></div>
+        <div class="check-row"><input type="checkbox" id="cfgSidebar" /><label for="cfgSidebar">显示侧栏入口</label></div>
+      </div>
+      <button id="btnSaveCfg" class="primary">保存设置</button>
+    </div>
+  </section>
+
+  <script>
+    const bridge = window.mpPluginBridge;
+    const $ = (id) => document.getElementById(id);
+    const toast = { ok: (m) => bridge?.toast?.success?.(m), err: (m) => bridge?.toast?.error?.(m), info: (m) => bridge?.toast?.info?.(m) };
+    if (typeof bridge?.getTheme === 'function') bridge.getTheme().catch(() => {});
+
+    let state = { cfg: {}, dlConfigs: [], siteOvs: [], recStatus: 'all', cacheType: 'retry', pollTimer: null };
+
+    function esc(s) {
+      return String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+    }
+    async function api(path, opts) {
+      const res = await bridge.fetch(path, opts);
+      return res.json();
+    }
+    function copyText(text) {
+      if (!text) return;
+      if (navigator.clipboard?.writeText) navigator.clipboard.writeText(text).then(() => toast.ok('已复制')).catch(() => fallbackCopy(text));
+      else fallbackCopy(text);
+    }
+    function fallbackCopy(text) {
+      const ta = document.createElement('textarea'); ta.value = text; ta.style.position = 'fixed'; ta.style.opacity = '0';
+      document.body.appendChild(ta); ta.select();
+      try { document.execCommand('copy'); toast.ok('已复制'); } catch { toast.info('请手动复制'); }
+      document.body.removeChild(ta);
+    }
+
+    function switchTab(name) {
+      document.querySelectorAll('.tab').forEach((t) => t.classList.toggle('active', t.dataset.tab === name));
+      ['overview', 'records', 'infra', 'history', 'settings'].forEach((k) => $('tab-' + k).classList.toggle('hidden', k !== name));
+      if (name === 'records') loadRecords();
+      if (name === 'infra') { loadConfig(); loadSites(); }
+      if (name === 'history') { loadCaches(); loadRuns(); loadRecheck(); }
+      if (name === 'settings') loadConfig();
+      bridge?.reportHeight?.();
+    }
+    document.querySelectorAll('.tab').forEach((t) => t.addEventListener('click', () => switchTab(t.dataset.tab)));
+    $('goRecords').addEventListener('click', () => switchTab('records'));
+
+    async function loadStatus() {
+      const r = await api('/status');
+      if (!r?.success) return;
+      const d = r.data;
+      $('badgeState').textContent = d.enabled ? '已启用' : '未启用';
+      $('badgeState').className = 'badge ' + (d.enabled ? 'ok' : 'warn');
+      $('badgeToken').textContent = d.has_token ? 'Token 已配置' : 'Token 未配置';
+      $('badgeToken').className = 'badge ' + (d.has_token ? 'ok' : 'warn');
+      $('badgeSplit').classList.toggle('hidden', !d.split_mode);
+      if (d.split_mode) $('badgeSplit').textContent = '主辅分离 → ' + d.auto_downloader;
+
+      $('btnStop').classList.toggle('hidden', !d.running);
+      $('btnRun').disabled = Boolean(d.running);
+      if (d.running) {
+        $('liveBanner').classList.remove('hidden');
+        const lv = d.live || {};
+        $('liveBanner').innerHTML = `<strong>${esc(lv.phase_label || '运行中')}</strong> · 批次 ${lv.processed_batches || 0}/${lv.total_batches || 0} · 成功 ${lv.counts?.success || 0} / 已存在 ${lv.counts?.exist || 0} / 失败 ${lv.counts?.fail || 0}`;
+        if (!state.pollTimer) state.pollTimer = setInterval(loadStatus, 2500);
+      } else {
+        $('liveBanner').classList.add('hidden');
+        if (state.pollTimer) { clearInterval(state.pollTimer); state.pollTimer = null; }
+      }
+
+      const cc = d.cache_counts || {};
+      const ss = d.site_summary || {};
+      $('kpiGrid').innerHTML = [
+        ['直连下载器', (d.downloaders || []).length],
+        ['最近成功/失败', `${d.recent_summary?.success || 0} / ${d.recent_summary?.fail || 0}`],
+        ['待校验队列', d.recheck_pending || 0],
+        ['缓存（成功/重试/失效）', `${cc.success || 0}/${cc.retry || 0}/${cc.dead || 0}`],
+        ['站点（正常/异常）', `${ss.ok || 0}/${ss.warning || 0}`],
+      ].map(([l, v]) => `<div class="kpi"><div class="kpi-lbl">${esc(l)}</div><div class="kpi-val">${esc(v)}</div></div>`).join('');
+
+      $('dlCards').innerHTML = (d.downloaders || []).length
+        ? d.downloaders.map((x) => `<div class="sub-box" style="display:flex;justify-content:space-between;align-items:center"><div><strong>${esc(x.name)}</strong> <span class="badge">${esc(x.type)}</span>${x.is_split_target ? ' <span class="badge ok">分离目标</span>' : ''}</div><span class="badge ${x.enabled ? 'ok' : 'warn'}">${x.enabled ? '启用' : '停用'}</span></div>`).join('')
+        : '<div class="muted">尚未配置直连下载器，请前往「下载器与站点」添加。</div>';
+
+      const lr = d.latest_run;
+      $('latestRunBox').innerHTML = lr
+        ? `<div>状态：<span class="badge ${lr.status === 'completed' ? 'ok' : 'warn'}">${esc(lr.status)}${lr.dry_run ? ' (Dry-Run)' : ''}</span> · ${esc(lr.started_at)}</div><div class="muted" style="margin-top:6px">扫描 ${lr.counts?.scanned || 0} · 符合 ${lr.counts?.eligible || 0} · 成功 ${lr.counts?.success || 0} · 已存在 ${lr.counts?.exist || 0} · 失败 ${lr.counts?.fail || 0} · 耗时 ${lr.duration_sec || 0}s</div>${lr.abort_message ? `<div style="color:var(--status-error);margin-top:4px">${esc(lr.abort_message)}</div>` : ''}`
+        : '<div class="muted">尚无运行记录</div>';
+
+      $('recentRecordsBox').innerHTML = (d.recent_records || []).length
+        ? d.recent_records.map(renderRecordItem).join('')
+        : '<div class="muted">暂无辅种明细</div>';
+      bindRecordHandlers($('recentRecordsBox'));
+      bridge?.reportHeight?.();
+    }
+
+    function statusBadge(st) {
+      if (st === 'success') return '<span class="badge ok">成功</span>';
+      if (st === 'dry_run') return '<span class="badge ok">模拟匹配</span>';
+      if (st === 'fail_dead') return '<span class="badge err">永久失效</span>';
+      if (st === 'fail_credential') return '<span class="badge err">凭据被拒</span>';
+      if (st === 'fail_retry') return '<span class="badge warn">待复验</span>';
+      return `<span class="badge warn">${esc(st)}</span>`;
+    }
+
+    function renderRecordItem(rec) {
+      return `<div class="rec-item"><div class="rec-head" data-toggle-rec="${esc(rec.id)}"><div style="min-width:0;flex:1"><div style="font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(rec.torrent_name || rec.target_hash)}</div><div class="muted">${esc(rec.site_name)} · ${esc(rec.source_downloader)} → ${esc(rec.target_downloader)} · ${esc(rec.timestamp)}</div></div><div>${statusBadge(rec.status)}</div></div><div class="rec-body hidden" id="rec-body-${esc(rec.id)}"><div class="mono">源 Hash：${esc(rec.source_hash)} <button data-copy="${esc(rec.source_hash)}">复制</button></div><div class="mono">目标 Hash：${esc(rec.target_hash)} <button data-copy="${esc(rec.target_hash)}">复制</button></div>${rec.actual_hash ? `<div class="mono">实际 Hash：${esc(rec.actual_hash)}</div>` : ''}${rec.save_path ? `<div class="muted">路径：${esc(rec.save_path)}</div>` : ''}${rec.error_reason ? `<div style="color:var(--status-error);margin-top:4px">阶段：${esc(rec.error_stage)} ${rec.error_code ? '(HTTP ' + rec.error_code + ')' : ''} · ${esc(rec.error_reason)}</div>` : ''}${rec.error_detail ? `<div class="muted">详情：${esc(rec.error_detail)}</div>` : ''}${rec.masked_url ? `<div class="mono muted">请求：${esc(rec.masked_url)}</div>` : ''}${rec.status !== 'success' && rec.status !== 'dry_run' ? `<div style="margin-top:6px"><button data-retry-hash="${esc(rec.target_hash)}">移出失败缓存（下轮重试）</button></div>` : ''}</div></div>`;
+    }
+
+    function bindRecordHandlers(root) {
+      root.querySelectorAll('[data-toggle-rec]').forEach((el) => el.addEventListener('click', () => {
+        $('rec-body-' + el.dataset.toggleRec)?.classList.toggle('hidden');
+        bridge?.reportHeight?.();
+      }));
+      root.querySelectorAll('[data-copy]').forEach((el) => el.addEventListener('click', (e) => { e.stopPropagation(); copyText(el.dataset.copy); }));
+      root.querySelectorAll('[data-retry-hash]').forEach((el) => el.addEventListener('click', async () => {
+        const r = await api('/cache/clear', { method: 'POST', body: { info_hash: el.dataset.retryHash } });
+        toast.ok(r?.message || '已处理');
+      }));
+    }
+
+    async function loadRecords() {
+      const qs = new URLSearchParams({
+        status: state.recStatus,
+        keyword: $('recKeyword').value.trim(),
+        downloader: $('recFilterDL').value,
+        site: $('recFilterSite').value,
+        page_size: '50',
+      });
+      const r = await api('/records?' + qs.toString());
+      if (!r?.success) return;
+      const items = r.data.items || [];
+      const flt = r.data.filters || {};
+      fillSelect($('recFilterDL'), '全部下载器', flt.downloaders || []);
+      fillSelect($('recFilterSite'), '全部站点', flt.sites || []);
+      $('recordsList').innerHTML = items.length ? items.map(renderRecordItem).join('') : '<div class="muted">无匹配记录</div>';
+      bindRecordHandlers($('recordsList'));
+      bridge?.reportHeight?.();
+    }
+    function fillSelect(sel, label, vals) {
+      const cur = sel.value;
+      sel.innerHTML = `<option value="">${esc(label)}</option>` + vals.map((v) => `<option value="${esc(v)}">${esc(v)}</option>`).join('');
+      sel.value = cur;
+    }
+    document.querySelectorAll('#recStatusChips .chip').forEach((c) => c.addEventListener('click', () => {
+      document.querySelectorAll('#recStatusChips .chip').forEach((x) => x.classList.remove('active'));
+      c.classList.add('active'); state.recStatus = c.dataset.status; loadRecords();
+    }));
+    $('btnRecSearch').addEventListener('click', loadRecords);
+    $('btnRecClear').addEventListener('click', async () => {
+      const r = await api('/records/clear', { method: 'POST', body: { scope: 'failed' } });
+      toast.ok(r?.message || '已清理'); loadRecords();
+    });
+
+    async function loadConfig() {
+      const r = await api('/config');
+      if (!r?.success) return;
+      const c = r.data || {};
+      state.cfg = c;
+      state.dlConfigs = Array.isArray(c.downloader_configs) ? c.downloader_configs : [];
+      state.siteOvs = Array.isArray(c.site_overrides) ? c.site_overrides : [];
+
+      $('cfgEnabled').checked = Boolean(c.enabled);
+      $('cfgSkipVerify').checked = Boolean(c.skipverify);
+      $('cfgAutoStart').checked = Boolean(c.auto_start);
+      $('cfgReusePath').checked = c.reuse_save_path !== false;
+      $('cfgAutoCat').checked = Boolean(c.auto_category);
+      $('cfgHostTag').checked = Boolean(c.addhosttotag);
+      $('cfgNotify').checked = Boolean(c.notify);
+      $('cfgSidebar').checked = c.sidebar_nav !== false;
+      $('cfgCron').value = c.cron || '';
+      $('cfgSources').value = Array.isArray(c.downloaders) ? c.downloaders.join(',') : '';
+      $('cfgAutoDL').value = c.auto_downloader || '';
+      $('cfgLabels').value = c.labelsafterseed || '已整理,辅种';
+      $('cfgCategory').value = c.categoryafterseed || '';
+      $('cfgNoLabels').value = c.nolabels || '';
+      $('cfgNoPaths').value = c.nopaths || '';
+      $('cfgSize').value = c.size || 0;
+      $('cfgMaxRec').value = c.max_records || 500;
+      $('cfgToken').value = '';
+      $('cfgToken').placeholder = c.has_token ? '已保存（留空保持不变）' : 'IYUUxxxxxx...';
+
+      renderDLEditor();
+      renderSiteOvEditor();
+    }
+
+    function renderDLEditor() {
+      if (!state.dlConfigs.length) { $('dlEditor').innerHTML = '<div class="muted">暂无下载器，点击右上角「+ 添加下载器」</div>'; return; }
+      $('dlEditor').innerHTML = state.dlConfigs.map((d, i) => `
+        <div class="sub-box" data-dl-idx="${i}">
+          <div class="grid-2">
+            <div class="field"><label>名称</label><input type="text" data-f="name" value="${esc(d.name || '')}" /></div>
+            <div class="field"><label>类型</label><select data-f="type"><option value="qbittorrent" ${d.type === 'qbittorrent' ? 'selected' : ''}>qBittorrent</option><option value="transmission" ${d.type === 'transmission' ? 'selected' : ''}>Transmission</option><option value="rtorrent" ${d.type === 'rtorrent' ? 'selected' : ''}>rTorrent</option></select></div>
+            <div class="field"><label>WebUI/RPC URL</label><input type="text" data-f="url" value="${esc(d.url || '')}" placeholder="http://192.168.1.2:8080" /></div>
+            <div class="field"><label>用户名</label><input type="text" data-f="username" value="${esc(d.username || '')}" /></div>
+            <div class="field"><label>密码（${d.has_password ? '已保存，留空保留' : '可选'}）</label><input type="password" data-f="password" value="" placeholder="${d.has_password ? '保持不变' : ''}" /></div>
+            <div class="field"><label>API Key（qB 5.x，${d.has_api_key ? '已保存，留空保留' : '可选'}）</label><input type="password" data-f="api_key" value="" placeholder="${d.has_api_key ? '保持不变' : ''}" /></div>
+            <div class="field"><label>路径映射（源前缀）</label><input type="text" data-f="save_path_map_from" value="${esc(d.save_path_map_from || '')}" placeholder="/downloads" /></div>
+            <div class="field"><label>路径映射（目标前缀）</label><input type="text" data-f="save_path_map_to" value="${esc(d.save_path_map_to || '')}" placeholder="/data/downloads" /></div>
+          </div>
+          <div style="display:flex;gap:12px;align-items:center;flex-wrap:wrap">
+            <div class="check-row"><input type="checkbox" data-f="enabled" ${d.enabled !== false ? 'checked' : ''} /><label>启用</label></div>
+            <div class="check-row"><input type="checkbox" data-f="insecure_tls" ${d.insecure_tls ? 'checked' : ''} /><label>忽略自签 TLS</label></div>
+            <button data-test-dl="${i}">测试连接</button>
+            <button class="danger" data-del-dl="${i}">删除</button>
+          </div>
+        </div>`).join('');
+
+      $('dlEditor').querySelectorAll('[data-del-dl]').forEach((b) => b.addEventListener('click', () => { state.dlConfigs.splice(Number(b.dataset.delDl), 1); renderDLEditor(); }));
+      $('dlEditor').querySelectorAll('[data-test-dl]').forEach((b) => b.addEventListener('click', async () => {
+        const obj = collectOneDL(Number(b.dataset.testDl));
+        const r = await api('/downloader/test', { method: 'POST', body: obj });
+        if (r?.success) toast.ok(r.message); else toast.err(r?.message || '连接失败');
+      }));
+      bridge?.reportHeight?.();
+    }
+
+    function collectOneDL(idx) {
+      const box = $('dlEditor').querySelector(`[data-dl-idx="${idx}"]`);
+      const prev = state.dlConfigs[idx] || {};
+      const val = (f) => box.querySelector(`[data-f="${f}"]`).value.trim();
+      const chk = (f) => box.querySelector(`[data-f="${f}"]`).checked;
+      return {
+        name: val('name'), type: val('type'), url: val('url'), username: val('username'),
+        password: val('password') || (prev.has_password ? '__KEEP__' : ''),
+        api_key: val('api_key') || (prev.has_api_key ? '__KEEP__' : ''),
+        save_path_map_from: val('save_path_map_from'), save_path_map_to: val('save_path_map_to'),
+        enabled: chk('enabled'), insecure_tls: chk('insecure_tls'),
+      };
+    }
+
+    $('btnAddDL').addEventListener('click', () => { state.dlConfigs.push({ name: 'qB-1', type: 'qbittorrent', url: '', enabled: true }); renderDLEditor(); });
+    $('btnSaveDL').addEventListener('click', async () => {
+      const list = state.dlConfigs.map((_, i) => collectOneDL(i)).filter((x) => x.name && x.url);
+      const r = await api('/config', { method: 'PUT', body: { downloader_configs: list } });
+      if (r?.success) { toast.ok('下载器配置已保存'); await loadConfig(); await loadStatus(); }
+      else toast.err(r?.message || '保存失败');
+    });
+
+    function renderSiteOvEditor() {
+      if (!state.siteOvs.length) { $('siteOvEditor').innerHTML = '<div class="muted">暂无覆盖配置</div>'; return; }
+      $('siteOvEditor').innerHTML = state.siteOvs.map((o, i) => `
+        <div class="sub-box" data-ov-idx="${i}">
+          <div class="grid-2">
+            <div class="field"><label>域名</label><input type="text" data-f="domain" value="${esc(o.domain || '')}" placeholder="example.org" /></div>
+            <div class="field"><label>UID</label><input type="text" data-f="uid" value="${esc(o.uid || '')}" /></div>
+            <div class="field"><label>Passkey（${o.has_passkey ? '已保存' : '可选'}）</label><input type="password" data-f="passkey" value="" placeholder="${o.has_passkey ? '保持不变' : ''}" /></div>
+            <div class="field"><label>API Key（${o.has_api_key ? '已保存' : '可选'}）</label><input type="password" data-f="api_key" value="" placeholder="${o.has_api_key ? '保持不变' : ''}" /></div>
+            <div class="field"><label>RSS Key（${o.has_rss_key ? '已保存' : '可选'}）</label><input type="password" data-f="rss_key" value="" placeholder="${o.has_rss_key ? '保持不变' : ''}" /></div>
+            <div class="field"><label>下载模板（可选）</label><input type="text" data-f="download_template" value="${esc(o.download_template || '')}" placeholder="download.php?id={id}&passkey={passkey}" /></div>
+          </div>
+          <button class="danger" data-del-ov="${i}">删除</button>
+        </div>`).join('');
+      $('siteOvEditor').querySelectorAll('[data-del-ov]').forEach((b) => b.addEventListener('click', () => { state.siteOvs.splice(Number(b.dataset.delOv), 1); renderSiteOvEditor(); }));
+    }
+    $('btnAddSiteOv').addEventListener('click', () => { state.siteOvs.push({ domain: '' }); renderSiteOvEditor(); });
+    $('btnSaveSiteOv').addEventListener('click', async () => {
+      const list = state.siteOvs.map((prev, i) => {
+        const box = $('siteOvEditor').querySelector(`[data-ov-idx="${i}"]`);
+        const val = (f) => box.querySelector(`[data-f="${f}"]`).value.trim();
+        return {
+          domain: val('domain'), uid: val('uid'), download_template: val('download_template'),
+          passkey: val('passkey') || (prev.has_passkey ? '__KEEP__' : ''),
+          api_key: val('api_key') || (prev.has_api_key ? '__KEEP__' : ''),
+          rss_key: val('rss_key') || (prev.has_rss_key ? '__KEEP__' : ''),
+        };
+      }).filter((x) => x.domain);
+      const r = await api('/config', { method: 'PUT', body: { site_overrides: list } });
+      if (r?.success) { toast.ok('站点覆盖已保存'); await loadConfig(); }
+      else toast.err(r?.message || '保存失败');
+    });
+
+    async function loadSites() {
+      const r = await api('/sites');
+      const items = r?.data?.items || [];
+      $('sitesTable').innerHTML = items.length ? items.map((s) => `
+        <tr>
+          <td>${esc(s.name)}</td>
+          <td class="mono">${esc(s.domain)}</td>
+          <td>${s.iyuu_matched ? `<span class="badge ok">SID ${esc(s.iyuu_sid)}</span>` : '<span class="badge">未映射</span>'}</td>
+          <td><span class="badge ${s.health === 'ok' ? 'ok' : (s.health === 'unknown' ? '' : 'warn')}">${esc(s.health)}</span>${s.hold_remaining_rounds > 0 ? ` <span class="muted">余${s.hold_remaining_rounds}轮</span>` : ''}</td>
+          <td>${s.total_success || 0} / ${s.total_fail || 0}</td>
+          <td>${s.id > 0 ? `<button data-test-site="${s.id}" data-site-dom="${esc(s.domain)}">测试</button>` : ''} <button data-unhold="${esc(s.domain)}">解熔断</button></td>
+        </tr>`).join('') : '<tr><td colspan="6" class="muted">宿主暂无站点</td></tr>';
+      $('sitesTable').querySelectorAll('[data-test-site]').forEach((b) => b.addEventListener('click', async () => {
+        const res = await api('/site/test', { method: 'POST', body: { site_id: Number(b.dataset.testSite), domain: b.dataset.siteDom } });
+        if (res?.success) toast.ok(res.message); else toast.err(res?.message || '探测失败');
+        loadSites();
+      }));
+      $('sitesTable').querySelectorAll('[data-unhold]').forEach((b) => b.addEventListener('click', async () => {
+        await api('/site/unhold', { method: 'POST', body: { domain: b.dataset.unhold } });
+        toast.ok('已解除熔断'); loadSites();
+      }));
+    }
+    $('btnUnholdAll').addEventListener('click', async () => {
+      await api('/site/unhold', { method: 'POST', body: {} }); toast.ok('已解除全部熔断'); loadSites();
+    });
+
+    async function loadCaches() {
+      const r = await api('/caches?cache_type=' + encodeURIComponent(state.cacheType));
+      const items = r?.data?.items || [];
+      $('cacheList').innerHTML = items.length ? items.slice(0, 60).map((x) => `<div class="sub-box" style="display:flex;justify-content:space-between;gap:8px;align-items:center"><div style="min-width:0;flex:1"><div class="mono">${esc(x.hash)}</div><div class="muted">${esc(x.torrent_name || '')} ${esc(x.site_name || '')} ${x.max ? `(${x.tries}/${x.max})` : ''} ${esc(x.error_brief || '')}</div></div><button data-rm-cache="${esc(x.hash)}">移出</button></div>`).join('') : '<div class="muted">该缓存桶为空</div>';
+      $('cacheList').querySelectorAll('[data-rm-cache]').forEach((b) => b.addEventListener('click', async () => {
+        await api('/cache/clear', { method: 'POST', body: { info_hash: b.dataset.rmCache } }); loadCaches();
+      }));
+    }
+    document.querySelectorAll('#cacheChips .chip').forEach((c) => c.addEventListener('click', () => {
+      document.querySelectorAll('#cacheChips .chip').forEach((x) => x.classList.remove('active'));
+      c.classList.add('active'); state.cacheType = c.dataset.ctype; loadCaches();
+    }));
+    document.querySelectorAll('[data-clear-cache]').forEach((b) => b.addEventListener('click', async () => {
+      const r = await api('/cache/clear', { method: 'POST', body: { scope: b.dataset.clearCache } });
+      toast.ok(r?.message || '已清理'); loadCaches();
+    }));
+
+    async function loadRuns() {
+      const r = await api('/runs?limit=30');
+      const items = r?.data?.items || [];
+      $('runsTable').innerHTML = items.length ? items.map((x) => `<tr><td>${esc(x.started_at)}</td><td>${esc(x.trigger)}${x.dry_run ? ' (Dry)' : ''}</td><td><span class="badge ${x.status === 'completed' ? 'ok' : 'warn'}">${esc(x.status)}</span></td><td>${x.counts?.scanned || 0} / ${x.counts?.eligible || 0}</td><td>${x.counts?.success || 0} / ${x.counts?.exist || 0} / ${x.counts?.fail || 0}</td><td>${x.duration_sec || 0}s</td></tr>`).join('') : '<tr><td colspan="6" class="muted">尚无历史报告</td></tr>';
+    }
+    async function loadRecheck() {
+      const r = await api('/recheck');
+      const items = r?.data?.items || [];
+      $('recheckList').innerHTML = items.length ? items.map((x) => `<div class="sub-box"><strong>${esc(x.name)}</strong> · <span class="muted">${esc(x.downloader)} · ${esc(x.hash)}</span></div>`).join('') : '<div class="muted">当前待校验队列为空</div>';
+    }
+
+    $('btnRun').addEventListener('click', () => triggerRun(false, false));
+    $('btnDryRun').addEventListener('click', () => triggerRun(true, false));
+    $('btnClearRun').addEventListener('click', () => triggerRun(false, true));
+    async function triggerRun(dryRun, clearCache) {
+      const r = await api('/run', { method: 'POST', body: { dry_run: dryRun, clear_cache: clearCache } });
+      if (r?.success) toast.ok(r.message); else toast.err(r?.message || '启动失败');
+      await loadStatus();
+    }
+    $('btnStop').addEventListener('click', async () => { const r = await api('/stop', { method: 'POST' }); toast.info(r?.message || '已发送停止'); });
+    $('btnRecheck').addEventListener('click', async () => { const r = await api('/recheck', { method: 'POST' }); toast.ok(r?.message || '已检查'); loadStatus(); });
+
+    $('btnTestIYUU').addEventListener('click', async () => {
+      const r = await api('/iyuu/test', { method: 'POST', body: { token: $('cfgToken').value.trim() || '__KEEP__' } });
+      $('iyuuTestMsg').textContent = r?.message || '';
+      if (r?.success) toast.ok(r.message); else toast.err(r?.message || '测试失败');
+    });
+
+    $('btnSaveCfg').addEventListener('click', async () => {
+      const body = {
+        enabled: $('cfgEnabled').checked,
+        skipverify: $('cfgSkipVerify').checked,
+        auto_start: $('cfgAutoStart').checked,
+        reuse_save_path: $('cfgReusePath').checked,
+        auto_category: $('cfgAutoCat').checked,
+        addhosttotag: $('cfgHostTag').checked,
+        notify: $('cfgNotify').checked,
+        sidebar_nav: $('cfgSidebar').checked,
+        cron: $('cfgCron').value.trim(),
+        downloaders: $('cfgSources').value.split(',').map((s) => s.trim()).filter(Boolean),
+        auto_downloader: $('cfgAutoDL').value.trim(),
+        labelsafterseed: $('cfgLabels').value.trim() || '已整理,辅种',
+        categoryafterseed: $('cfgCategory').value.trim(),
+        nolabels: $('cfgNoLabels').value.trim(),
+        nopaths: $('cfgNoPaths').value,
+        size: Number($('cfgSize').value) || 0,
+        max_records: Number($('cfgMaxRec').value) || 500,
+        token: $('cfgToken').value.trim() || '__KEEP__',
+      };
+      const r = await api('/config', { method: 'PUT', body });
+      if (r?.success) { toast.ok('设置已保存'); await loadConfig(); await loadStatus(); }
+      else toast.err(r?.message || '保存失败');
+    });
+
+    loadStatus().catch((e) => toast.err('初始化失败：' + String(e)));
+  </script>
+</body>
+</html>
