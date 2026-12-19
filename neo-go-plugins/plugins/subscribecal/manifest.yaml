@@ -3,9 +3,9 @@ runtime: binary
 id: SubscribeCal
 storage_namespace: SubscribeCal
 name: 订阅日历
-version: 2.3.0
+version: 2.4.0
 min_core_version: "1.0.0"
-description: 根据订阅生成追剧日历，支持 RFC 5545 iCal 导出、GitHub Gist 自动同步（OAuth 设备码 / PAT + 国内加速节点）、月历视图与近期时间轴。
+description: 对齐官方「播出日历」视觉与交互（7 天滚动条、2:3 海报卡片、集号合并与缺集微标、直达详情/搜索），同时保留月历视图、RFC 5545 iCal 导出与 GitHub Gist 同步。
 author: dibin666
 author_url: https://github.com/dibin666/MoviePilot-Neo-Plugins
 icon: icon.png

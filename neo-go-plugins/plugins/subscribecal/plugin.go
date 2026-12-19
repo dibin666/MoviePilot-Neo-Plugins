@@ -125,9 +125,9 @@ func (p *SubscribeCalPlugin) Manifest() pluginsdk.Manifest {
 		ID:               "SubscribeCal",
 		StorageNamespace: "SubscribeCal",
 		Name:             "订阅日历",
-		Version:          "2.3.0",
+		Version:          "2.4.0",
 		MinCoreVersion:   "1.0.0",
-		Description:      "根据订阅生成追剧日历，支持 RFC 5545 iCal 导出、GitHub Gist 自动同步（OAuth 设备码 / PAT + 国内加速节点）、月历视图与近期时间轴。",
+		Description:      "对齐官方「播出日历」视觉与交互（7 天滚动条、2:3 海报卡片、集号合并与缺集微标、直达详情/搜索），同时保留月历视图、RFC 5545 iCal 导出与 GitHub Gist 同步。",
 		Author:           "dibin666",
 		AuthorURL:        "https://github.com/dibin666/MoviePilot-Neo-Plugins",
 		Icon:             "icon.png",
@@ -789,6 +789,10 @@ func (p *SubscribeCalPlugin) collectItemsInRange(ctx context.Context, startDate,
 			if !ok || ld.Before(startDate) || ld.After(endDate) {
 				continue
 			}
+			totalEps := ev.TotalEpisodes
+			if totalEps == nil {
+				totalEps = sub.TotalEpisode
+			}
 			items = append(items, TimeLineItem{
 				ID:            sub.ID,
 				Date:          ld.Format("2006-01-02"),
@@ -804,7 +808,8 @@ func (p *SubscribeCalPlugin) collectItemsInRange(ctx context.Context, startDate,
 				Type:          sub.Type,
 				Season:        ev.Season,
 				Episode:       ev.Episode,
-				TotalEpisodes: ev.TotalEpisodes,
+				TotalEpisodes: totalEps,
+				LackEpisode:   sub.LackEpisode,
 				Poster:        sub.Poster,
 				Vote:          sub.Vote,
 				State:         sub.State,

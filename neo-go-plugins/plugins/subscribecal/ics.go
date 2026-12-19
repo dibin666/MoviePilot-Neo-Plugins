@@ -100,6 +100,7 @@ type TimeLineItem struct {
 	Season        *int    `json:"season,omitempty"`
 	Episode       *int    `json:"episode,omitempty"`
 	TotalEpisodes *int    `json:"total_episodes,omitempty"`
+	LackEpisode   *int    `json:"lack_episode,omitempty"`
 	Poster        string  `json:"poster,omitempty"`
 	Vote          float64 `json:"vote,omitempty"`
 	State         string  `json:"state,omitempty"`
