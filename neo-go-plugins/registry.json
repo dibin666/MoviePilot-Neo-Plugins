@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "dibin666 MoviePilot-Neo-Go Plugins",
   "description": "Community MoviePilot-Neo-Go Plugin API v1 (runtime: binary) ports of SubscribeCal and IYUUAutoSeed.",
-  "updated_at": "2026-12-20T13:02:00Z",
+  "updated_at": "2026-12-20T13:05:00Z",
   "plugins": [
     {
       "id": "SubscribeCal",
@@ -28,7 +28,7 @@
       "requires": {},
       "artifacts": {
         "linux/amd64": {
-          "url": "https://github.com/dibin666/MoviePilot-Neo-Plugins/releases/download/neo-go-plugins/SubscribeCal-2.4.0-linux-amd64.tar.gz",
+          "url": "https://github.com/dibin666/MoviePilot-Neo-Plugins/releases/download/SubscribeCal_v2.4.0/SubscribeCal-2.4.0-linux-amd64.tar.gz",
           "sha256": "be055b362f9d1f36c46ab2cabc52e072b383b41cf3f7c4924a69889625709d16",
           "size": 3284230
         }
@@ -60,7 +60,7 @@
       "requires": {},
       "artifacts": {
         "linux/amd64": {
-          "url": "https://github.com/dibin666/MoviePilot-Neo-Plugins/releases/download/neo-go-plugins/IYUUAutoSeed-3.2.0-linux-amd64.tar.gz",
+          "url": "https://github.com/dibin666/MoviePilot-Neo-Plugins/releases/download/IYUUAutoSeed_v3.2.0/IYUUAutoSeed-3.2.0-linux-amd64.tar.gz",
           "sha256": "d551022000a8c13f539e64826ccb7701aae64b66068f3527dd9a6e90a099e90d",
           "size": 3512983
         }

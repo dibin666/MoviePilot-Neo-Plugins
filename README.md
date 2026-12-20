@@ -13,7 +13,7 @@
 https://raw.githubusercontent.com/dibin666/MoviePilot-Neo-Plugins/main/neo-go-plugins/registry.json
 ```
 
-或从 [GitHub Releases (`neo-go-plugins`)](https://github.com/dibin666/MoviePilot-Neo-Plugins/releases/tag/neo-go-plugins) 下载预编译的 `linux/amd64` 压缩包离线上传安装。
+或从 [GitHub Releases](https://github.com/dibin666/MoviePilot-Neo-Plugins/releases) 下载对应插件独立版本的预编译 `linux/amd64` 压缩包离线上传安装（每个插件、每个版本独立发布：`SubscribeCal_v{版本号}` / `IYUUAutoSeed_v{版本号}`）。
 
 ## 插件一览
 

@@ -12,9 +12,9 @@ neo-go-plugins/
 ├── plugins/
 │   ├── subscribecal/                   # SubscribeCal v2.4.0 (Go binary + iframe UI)
 │   └── iyuuautoseed/                   # IYUUAutoSeed v3.2.0 (Go binary + iframe UI)
-└── dist/                               # 本地构建产物（gitignored，发布到 GitHub Release）
-    ├── SubscribeCal-2.4.0-linux-amd64.tar.gz
-    └── IYUUAutoSeed-3.2.0-linux-amd64.tar.gz
+└── dist/                               # 本地构建产物（gitignored，按插件与版本独立发布到 GitHub Releases）
+    ├── SubscribeCal-2.4.0-linux-amd64.tar.gz   # Release: SubscribeCal_v2.4.0
+    └── IYUUAutoSeed-3.2.0-linux-amd64.tar.gz   # Release: IYUUAutoSeed_v3.2.0
 ```
 
 ## 构建与测试
