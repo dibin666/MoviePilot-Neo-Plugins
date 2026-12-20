@@ -19,8 +19,9 @@ import (
 	"time"
 )
 
-// QBClient implements qBittorrent WebUI API v2 supporting cookie auth (4.x/5.x)
-// and Bearer API key auth (5.x), plus paused/stopped compatibility.
+// QBClient implements qBittorrent WebUI API v2 supporting cookie auth (4.x/5.x),
+// Bearer API key auth (5.x), BEP-52 hybrid infohash_v1, streaming JSON decode,
+// targeted tag/hash lookups, and paused/stopped compatibility.
 type QBClient struct {
 	mu       sync.Mutex
 	cfg      DownloaderConfig
@@ -34,7 +35,7 @@ func NewQBClient(cfg DownloaderConfig) *QBClient {
 	jar, _ := cookiejar.New(nil)
 	return &QBClient{
 		cfg:    cfg,
-		client: newDownloaderHTTPClient(cfg.InsecureTLS, 60*time.Second, jar),
+		client: newDownloaderHTTPClient(cfg.InsecureTLS, 90*time.Second, jar),
 	}
 }
 
@@ -161,48 +162,50 @@ func (q *QBClient) detectV5(ctx context.Context) bool {
 	return q.isV5
 }
 
-func (q *QBClient) ListTorrents(ctx context.Context, hashes []string) ([]TorrentItem, error) {
+type qbTorrentRow struct {
+	Hash       string  `json:"hash"`
+	InfoHashV1 string  `json:"infohash_v1"`
+	Name       string  `json:"name"`
+	SavePath   string  `json:"save_path"`
+	Category   string  `json:"category"`
+	Tags       string  `json:"tags"`
+	TotalSize  int64   `json:"total_size"`
+	Size       int64   `json:"size"`
+	Completed  int64   `json:"completed"`
+	State      string  `json:"state"`
+	Progress   float64 `json:"progress"`
+}
+
+func (q *QBClient) listTorrentsByQuery(ctx context.Context, query string) ([]TorrentItem, error) {
 	path := "/api/v2/torrents/info"
-	if len(hashes) > 0 {
-		clean := make([]string, 0, len(hashes))
-		for _, h := range hashes {
-			if t := strings.TrimSpace(h); t != "" {
-				clean = append(clean, strings.ToLower(t))
-			}
-		}
-		if len(clean) > 0 {
-			path += "?hashes=" + url.QueryEscape(strings.Join(clean, "|"))
-		}
+	if query != "" {
+		path += "?" + query
 	}
 	resp, err := q.doRequest(ctx, http.MethodGet, path, nil, "")
 	if err != nil {
 		return nil, err
 	}
-	raw, err := io.ReadAll(io.LimitReader(resp.Body, 64<<20))
-	_ = resp.Body.Close()
-	if err != nil {
-		return nil, err
-	}
+	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("qBittorrent 获取种子失败 HTTP %d", resp.StatusCode)
 	}
-	var rows []struct {
-		Hash      string  `json:"hash"`
-		Name      string  `json:"name"`
-		SavePath  string  `json:"save_path"`
-		Category  string  `json:"category"`
-		Tags      string  `json:"tags"`
-		TotalSize int64   `json:"total_size"`
-		Size      int64   `json:"size"`
-		Completed int64   `json:"completed"`
-		State     string  `json:"state"`
-		Progress  float64 `json:"progress"`
-	}
-	if err := json.Unmarshal(raw, &rows); err != nil {
+
+	// Stream-decode array elements to avoid holding a 17+ MiB raw buffer and full struct slice simultaneously.
+	dec := json.NewDecoder(io.LimitReader(resp.Body, 128<<20))
+	tok, err := dec.Token()
+	if err != nil {
 		return nil, fmt.Errorf("解析 qBittorrent 种子列表失败: %w", err)
 	}
-	out := make([]TorrentItem, 0, len(rows))
-	for _, r := range rows {
+	if delim, ok := tok.(json.Delim); !ok || delim != '[' {
+		return nil, fmt.Errorf("解析 qBittorrent 种子列表失败: 非数组响应")
+	}
+
+	out := make([]TorrentItem, 0, 256)
+	for dec.More() {
+		var r qbTorrentRow
+		if err := dec.Decode(&r); err != nil {
+			return nil, fmt.Errorf("解析 qBittorrent 种子条目失败: %w", err)
+		}
 		var tags []string
 		for _, t := range strings.Split(r.Tags, ",") {
 			if s := strings.TrimSpace(t); s != "" {
@@ -217,26 +220,52 @@ func (q *QBClient) ListTorrents(ctx context.Context, hashes []string) ([]Torrent
 		canSeed := st == "pausedUP" || st == "stoppedUP"
 		isSeeding := st == "uploading" || st == "stalledUP" || st == "pausedUP" || st == "stoppedUP" || st == "queuedUP" || st == "forcedUP"
 		completedOK := r.Progress >= 0.9999 && (r.TotalSize <= 0 || r.Completed == 0 || r.Completed == r.TotalSize)
+		needsRecheck := (st == "stoppedDL" || st == "pausedDL") && r.Progress == 0
 		out = append(out, TorrentItem{
-			Hash:        strings.ToLower(r.Hash),
-			Name:        r.Name,
-			SavePath:    r.SavePath,
-			Category:    r.Category,
-			Tags:        tags,
-			Size:        size,
-			Completed:   r.Completed,
-			State:       st,
-			Progress:    r.Progress * 100.0,
-			CanSeed:     canSeed,
-			IsSeeding:   isSeeding,
-			CompletedOK: completedOK,
+			Hash:         strings.ToLower(strings.TrimSpace(r.Hash)),
+			InfoHashV1:   strings.ToLower(strings.TrimSpace(r.InfoHashV1)),
+			Name:         r.Name,
+			SavePath:     r.SavePath,
+			Category:     r.Category,
+			Tags:         tags,
+			Size:         size,
+			Completed:    r.Completed,
+			State:        st,
+			Progress:     r.Progress * 100.0,
+			CanSeed:      canSeed,
+			IsSeeding:    isSeeding,
+			CompletedOK:  completedOK,
+			NeedsRecheck: needsRecheck,
 		})
 	}
 	return out, nil
 }
 
+func (q *QBClient) ListTorrents(ctx context.Context, hashes []string) ([]TorrentItem, error) {
+	if len(hashes) > 0 {
+		clean := make([]string, 0, len(hashes))
+		for _, h := range hashes {
+			if t := strings.TrimSpace(h); t != "" {
+				clean = append(clean, strings.ToLower(t))
+			}
+		}
+		if len(clean) > 0 {
+			return q.listTorrentsByQuery(ctx, "hashes="+url.QueryEscape(strings.Join(clean, "|")))
+		}
+	}
+	return q.listTorrentsByQuery(ctx, "")
+}
+
 func (q *QBClient) AddTorrent(ctx context.Context, torrentBytes []byte, opts AddTorrentOptions) (string, bool, error) {
 	expectedHash, _ := TorrentInfoHash(torrentBytes)
+
+	// Fast targeted existence check before adding so we don't mutate tags on an already-present torrent.
+	if expectedHash != "" {
+		if existing, err := q.ListTorrents(ctx, []string{expectedHash}); err == nil && len(existing) > 0 {
+			return existing[0].Hash, true, nil
+		}
+	}
+
 	tempTagBytes := make([]byte, 5)
 	_, _ = rand.Read(tempTagBytes)
 	tempTag := "mpiyuu-" + hex.EncodeToString(tempTagBytes)
@@ -289,11 +318,11 @@ func (q *QBClient) AddTorrent(ctx context.Context, torrentBytes []byte, opts Add
 		return "", false, fmt.Errorf("qBittorrent 添加任务失败 (HTTP %d): %s", resp.StatusCode, bodyText)
 	}
 
-	// Find hash by temp tag or fallback to expectedHash.
+	// Targeted lookup by ?tag=<tempTag> (returns only 1 torrent instead of dumping all 10,000+ torrents!).
 	foundHash := ""
+	tagQuery := "tag=" + url.QueryEscape(tempTag)
 	for i := 0; i < 3; i++ {
-		items, lerr := q.ListTorrents(ctx, nil)
-		if lerr == nil {
+		if items, lerr := q.listTorrentsByQuery(ctx, tagQuery); lerr == nil {
 			for _, it := range items {
 				for _, t := range it.Tags {
 					if t == tempTag {
@@ -306,10 +335,19 @@ func (q *QBClient) AddTorrent(ctx context.Context, torrentBytes []byte, opts Add
 				}
 			}
 		}
+		if foundHash == "" && expectedHash != "" {
+			if items, lerr := q.ListTorrents(ctx, []string{expectedHash}); lerr == nil && len(items) > 0 {
+				foundHash = items[0].Hash
+			}
+		}
 		if foundHash != "" {
 			break
 		}
-		time.Sleep(150 * time.Millisecond)
+		select {
+		case <-time.After(150 * time.Millisecond):
+		case <-ctx.Done():
+			break
+		}
 	}
 	if foundHash == "" {
 		foundHash = expectedHash

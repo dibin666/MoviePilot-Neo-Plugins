@@ -30,18 +30,28 @@ type DownloaderConfig struct {
 
 // TorrentItem is the normalized torrent descriptor across all downloaders.
 type TorrentItem struct {
-	Hash      string
-	Name      string
-	SavePath  string
-	Category  string
-	Tags      []string
-	Size      int64
-	Completed int64
-	State     string
-	Progress  float64 // 0.0 - 100.0
-	CanSeed   bool
-	IsSeeding bool
-	CompletedOK bool
+	Hash         string
+	InfoHashV1   string // BEP-52 hybrid v1 SHA-1 hash on qBittorrent 5.x when distinct from Hash
+	Name         string
+	SavePath     string
+	Category     string
+	Tags         []string
+	Size         int64
+	Completed    int64
+	State        string
+	Progress     float64 // 0.0 - 100.0
+	CanSeed      bool
+	IsSeeding    bool
+	CompletedOK  bool
+	NeedsRecheck bool
+}
+
+// SeedHash returns the 40-char SHA-1 info_hash expected by IYUU (preferring infohash_v1 on hybrid torrents).
+func (t TorrentItem) SeedHash() string {
+	if t.InfoHashV1 != "" {
+		return t.InfoHashV1
+	}
+	return t.Hash
 }
 
 // AddTorrentOptions controls how a torrent file is added to a target downloader.

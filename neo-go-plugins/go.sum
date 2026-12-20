@@ -1,5 +1,5 @@
-github.com/4Nest/moviepilot-neo-go/pkg/pluginsdk v0.0.0-20261219044450-e1257c432b80 h1:/YOvP1fzoNZC6QXNwjvdTdPoAflsT7ihJs2t3N6Sz2o=
-github.com/4Nest/moviepilot-neo-go/pkg/pluginsdk v0.0.0-20261219044450-e1257c432b80/go.mod h1:J8VgeFGoJwUwqaSSXimo+OphZjc43HKvIIHQ4B+9yyk=
+github.com/4Nest/moviepilot-neo-go/pkg/pluginsdk v0.0.0-20261220094735-8c6f8409935e h1:lUI5aT8dB4N+NBwVHU4TU2WbCp1GtzZuIhqxJY0F+H0=
+github.com/4Nest/moviepilot-neo-go/pkg/pluginsdk v0.0.0-20261220094735-8c6f8409935e/go.mod h1:J8VgeFGoJwUwqaSSXimo+OphZjc43HKvIIHQ4B+9yyk=
 gopkg.in/check.v1 v0.0.0-20161208181325-20d25e280405 h1:yhCVgyC4o1eVCa2tZl7eS0r+SDo693bJlVdllGtEeKM=
 gopkg.in/check.v1 v0.0.0-20161208181325-20d25e280405/go.mod h1:Co6ibVJAznAaIkqp8huTwlJQCZ016jof/cbN4VW5Yz0=
 gopkg.in/yaml.v3 v3.0.1 h1:fxVm/GzAzEWqLHuvctI91KS9hhNmmWOoWu0XTYJS7CA=

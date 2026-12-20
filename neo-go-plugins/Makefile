@@ -3,7 +3,7 @@ GO ?= go
 DIST_DIR := dist
 STAGE_DIR := dist/.stage
 SUBCAL_VER := 2.4.0
-IYUU_VER := 3.1.0
+IYUU_VER := 3.2.0
 
 .PHONY: help vet test build-linux pack
 

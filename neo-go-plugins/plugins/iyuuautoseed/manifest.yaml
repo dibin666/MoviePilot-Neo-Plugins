@@ -3,9 +3,9 @@ runtime: binary
 id: IYUUAutoSeed
 storage_namespace: IYUUAutoSeed
 name: IYUU自动辅种
-version: 3.1.0
+version: 3.2.0
 min_core_version: "1.0.0"
-description: 基于 IYUU 官方 API 自动辅种（Go 原生移植）：内置 qBittorrent / Transmission / rTorrent 直连适配器（支持主辅分离与 qB 5.x），复用宿主 SiteFetch 保护站点 Cookie，提供实时进度、失败诊断、站点熔断与精细缓存管理。
+description: 基于 IYUU 官方 API 自动辅种（Go 原生完整适配版）：支持 qBittorrent 4.x/5.x（含 BEP-52 与大库流式解析）/ Transmission / rTorrent 主辅分离、Neo-Go v1.0.9 SiteFetch Web/API 双通道、IYUU 合作站点签名、全 16 类下载模板自动解析、Dry-Run 模拟诊断、站点预检熔断与精细缓存管理。
 author: dibin666,jxxghp,CKun
 author_url: https://github.com/dibin666/MoviePilot-Neo-Plugins
 icon: icon.png
@@ -28,7 +28,7 @@ http_proxy:
   max_body_mb: 16
   max_concurrency: 8
 resources:
-  max_memory_mb: 256
+  max_memory_mb: 512
 cron_jobs:
   - id: IYUUAutoSeed
     name: IYUU自动辅种定时任务

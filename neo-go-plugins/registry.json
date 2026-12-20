@@ -2,7 +2,7 @@
   "schema_version": 1,
   "name": "dibin666 MoviePilot-Neo-Go Plugins",
   "description": "Community MoviePilot-Neo-Go Plugin API v1 (runtime: binary) ports of SubscribeCal and IYUUAutoSeed.",
-  "updated_at": "2026-12-19T05:40:47Z",
+  "updated_at": "2026-12-20T13:02:00Z",
   "plugins": [
     {
       "id": "SubscribeCal",
@@ -37,10 +37,10 @@
     {
       "id": "IYUUAutoSeed",
       "name": "IYUU自动辅种",
-      "version": "3.1.0",
+      "version": "3.2.0",
       "api_version": 1,
       "runtime": "binary",
-      "description": "基于 IYUU 官方 API 自动辅种（Go 原生移植）：内置 qBittorrent / Transmission / rTorrent 直连适配器（支持主辅分离与 qB 5.x），复用宿主 SiteFetch 保护站点 Cookie，提供实时进度、失败诊断、站点熔断与精细缓存管理。",
+      "description": "基于 IYUU 官方 API 自动辅种（Go 原生完整适配版）：支持 qBittorrent 4.x/5.x（含 BEP-52 与大库流式解析）/ Transmission / rTorrent 主辅分离、Neo-Go v1.0.9 SiteFetch Web/API 双通道、IYUU 合作站点签名、全 16 类下载模板自动解析、Dry-Run 模拟诊断、站点预检熔断与精细缓存管理。",
       "author": "dibin666,jxxghp,CKun",
       "author_url": "https://github.com/dibin666/MoviePilot-Neo-Plugins",
       "icon": "icon.png",
@@ -60,9 +60,9 @@
       "requires": {},
       "artifacts": {
         "linux/amd64": {
-          "url": "https://github.com/dibin666/MoviePilot-Neo-Plugins/releases/download/neo-go-plugins/IYUUAutoSeed-3.1.0-linux-amd64.tar.gz",
-          "sha256": "0b85daece2c0451110b090a02091c95509669dfcca32442ebcd8720ebcd070de",
-          "size": 3463939
+          "url": "https://github.com/dibin666/MoviePilot-Neo-Plugins/releases/download/neo-go-plugins/IYUUAutoSeed-3.2.0-linux-amd64.tar.gz",
+          "sha256": "d551022000a8c13f539e64826ccb7701aae64b66068f3527dd9a6e90a099e90d",
+          "size": 3512983
         }
       }
     }
